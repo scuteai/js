@@ -268,6 +268,7 @@ describe("browser", () => {
         mfa_grace_days_remaining: 3,
         available_methods: ["totp"],
         mfa_factor_not_allowed: false,
+        mfa_setup_prompt: false,
       });
     });
 
@@ -285,6 +286,7 @@ describe("browser", () => {
         mfa_grace_days_remaining: undefined,
         available_methods: ["totp", "sms"],
         mfa_factor_not_allowed: true,
+        mfa_setup_prompt: false,
       });
     });
 
