@@ -114,9 +114,11 @@ export type UseSecureAccountResult = {
   ) => Promise<void>;
 
   /** Submit a verification code (only valid for totp/sms/email while
-   * phase=="pending_verify"). Transitions to `verified` on success.
-   * Resolves to true when the code was accepted. */
-  submitCode: (code: string) => Promise<boolean>;
+   * phase=="pending_verify"). Transitions to `verified` on success. */
+  submitCode: (code: string) => Promise<void>;
+
+  /** Same as `submitCode`, but resolves to true when the code was accepted. */
+  checkCode: (code: string) => Promise<boolean>;
 
   /** Abort the inline enrollment and return to idle, dropping any TOTP
    * secret and backup codes from state. Does NOT delete a
@@ -401,8 +403,8 @@ export function useSecureAccount(): UseSecureAccountResult {
     [client, authedFromContext, methods, refresh]
   );
 
-  const submitCode = useCallback(
-    async (code: string) => {
+  const checkCode = useCallback(
+    async (code: string): Promise<boolean> => {
       if (!pendingEnrollmentId) {
         setError({
           code: "verify_failed",
@@ -436,6 +438,13 @@ export function useSecureAccount(): UseSecureAccountResult {
       }
     },
     [client, pendingEnrollmentId, refresh]
+  );
+
+  const submitCode = useCallback(
+    async (code: string): Promise<void> => {
+      await checkCode(code);
+    },
+    [checkCode]
   );
 
   const cancelEnroll = useCallback(() => {
@@ -512,6 +521,7 @@ export function useSecureAccount(): UseSecureAccountResult {
     backupCodes,
     startEnroll,
     submitCode,
+    checkCode,
     cancelEnroll,
     removeMethod,
     clearBackupCodes,

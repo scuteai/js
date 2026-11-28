@@ -241,7 +241,7 @@ function DestinationCard({ sa, method, error, onBack }: { sa: SecureAccount; met
 
 function CodeCard({ sa, method, onBack }: { sa: SecureAccount; method: PromptMethod; onBack: () => void }) {
   const wrongMessage = sa.error?.code === "verify_failed" ? sa.error.message : null;
-  const c = useCode(6, sa.submitCode, wrongMessage);
+  const c = useCode(6, sa.checkCode, wrongMessage);
   const link = sa.provisioningUri?.startsWith("otpauth://") ? sa.provisioningUri : null;
   const label = MFA_LABELS[method] ?? method;
   return (
