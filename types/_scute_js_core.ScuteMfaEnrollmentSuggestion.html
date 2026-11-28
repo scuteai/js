@@ -16,13 +16,15 @@
 <li><a href="../modules/_scute_js_core.html">@scute/js-core</a></li>
 <li><a href="_scute_js_core.ScuteMfaEnrollmentSuggestion.html">ScuteMfaEnrollmentSuggestion</a></li></ul>
 <h1>Type alias ScuteMfaEnrollmentSuggestion</h1></div>
-<div class="tsd-signature"><span class="tsd-kind-type-alias">Scute<wbr/>Mfa<wbr/>Enrollment<wbr/>Suggestion</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{ </span><br/><span>    </span><span class="tsd-kind-property">available_methods</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">; </span><br/><span>    </span><span class="tsd-kind-property">mfa_factor_not_allowed</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">; </span><br/><span>    </span><span class="tsd-kind-property">mfa_grace_days_remaining</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">; </span><br/><span class="tsd-signature-symbol">}</span></div>
+<div class="tsd-signature"><span class="tsd-kind-type-alias">Scute<wbr/>Mfa<wbr/>Enrollment<wbr/>Suggestion</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{ </span><br/><span>    </span><span class="tsd-kind-property">available_methods</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">; </span><br/><span>    </span><span class="tsd-kind-property">mfa_factor_not_allowed</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">; </span><br/><span>    </span><span class="tsd-kind-property">mfa_grace_days_remaining</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">; </span><br/><span>    </span><span class="tsd-kind-property">mfa_setup_prompt</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">; </span><br/><span class="tsd-signature-symbol">}</span></div>
 <div class="tsd-comment tsd-typography"><p>The &quot;set up a second step&quot; nudge a sign-in brings with its session
 (MFA_ENROLLMENT_SUGGESTED, <code>pendingMfaEnrollmentSuggestion</code>): the grace
-period before MFA is required (<code>mfa_grace_days_remaining</code>), or optional
+period before MFA is required (<code>mfa_grace_days_remaining</code>), optional
 MFA where the app no longer accepts the person&#39;s factors
-(<code>mfa_factor_not_allowed</code>, D17; no days then). <code>available_methods</code> is
-what may be set up.</p>
+(<code>mfa_factor_not_allowed</code>, D17; no days then), or optional MFA where the
+app asks people with no second factor to set one up (<code>mfa_setup_prompt</code>,
+the app&#39;s <code>mfa_setup_prompt</code> setting). <code>available_methods</code> is what may
+be set up.</p>
 </div>
 <div class="tsd-type-declaration">
 <h4>Type declaration</h4>
@@ -32,10 +34,15 @@ what may be set up.</p>
 <li class="tsd-parameter">
 <h5><span class="tsd-kind-property">mfa_<wbr/>factor_<wbr/>not_<wbr/>allowed</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">boolean</span></h5></li>
 <li class="tsd-parameter">
-<h5><code class="tsd-tag ts-flagOptional">Optional</code> <span class="tsd-kind-property">mfa_<wbr/>grace_<wbr/>days_<wbr/>remaining</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">number</span></h5></li></ul></div>
+<h5><code class="tsd-tag ts-flagOptional">Optional</code> <span class="tsd-kind-property">mfa_<wbr/>grace_<wbr/>days_<wbr/>remaining</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">number</span></h5></li>
+<li class="tsd-parameter">
+<h5><span class="tsd-kind-property">mfa_<wbr/>setup_<wbr/>prompt</span><span class="tsd-signature-symbol">: </span><span class="tsd-signature-type">boolean</span></h5>
+<div class="tsd-comment tsd-typography"><p>The app asks people without a second factor to set one up; nothing is required.</p>
+</div>
+<div class="tsd-comment tsd-typography"></div></li></ul></div>
 <div class="tsd-comment tsd-typography"></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/scuteai/js/blob/6188921/packages/auth/core/src/lib/types/scute.ts#L355">packages/auth/core/src/lib/types/scute.ts:355</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/scuteai/js/blob/76ca259/packages/auth/core/src/lib/types/scute.ts#L395">packages/auth/core/src/lib/types/scute.ts:395</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
@@ -158,8 +165,11 @@ what may be set up.</p>
 <li><a href="_scute_js_core.ScuteMagicLinkIdResponse.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Magic<wbr/>Link<wbr/>Id<wbr/>Response</span></a></li>
 <li><a href="_scute_js_core.ScuteMfaEnrollment.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Enrollment</span></a></li>
 <li><a href="_scute_js_core.ScuteMfaEnrollmentSuggestion.html" class="current"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Enrollment<wbr/>Suggestion</span></a></li>
+<li><a href="_scute_js_core.ScuteMfaEntraPushOffer.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Entra<wbr/>Push<wbr/>Offer</span></a></li>
+<li><a href="_scute_js_core.ScuteMfaEntraPushState.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Entra<wbr/>Push<wbr/>State</span></a></li>
 <li><a href="_scute_js_core.ScuteMfaRequiredResponse.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Required<wbr/>Response</span></a></li>
 <li><a href="_scute_js_core.ScuteMfaSetupMethod.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Setup<wbr/>Method</span></a></li>
+<li><a href="_scute_js_core.ScuteMfaStatus.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Mfa<wbr/>Status</span></a></li>
 <li><a href="_scute_js_core.ScuteOAuthProviderConfig.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>ScuteOAuth<wbr/>Provider<wbr/>Config</span></a></li>
 <li><a href="_scute_js_core.ScuteOtpResponse.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Otp<wbr/>Response</span></a></li>
 <li><a href="_scute_js_core.ScutePaginationMeta.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4194304"></use></svg><span>Scute<wbr/>Pagination<wbr/>Meta</span></a></li>
