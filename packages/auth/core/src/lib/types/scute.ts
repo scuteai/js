@@ -274,6 +274,31 @@ export type ScuteChallengeResponse = {
   remaining_attempts?: number;
   time_remaining?: number;
   delivery_required?: boolean;
+  /** An entra_push MFA step: the Microsoft account (UPN) the push goes to. */
+  sent_to?: string;
+};
+
+/**
+ * Microsoft Authenticator as an MFA step of a sign-in (method
+ * "entra_push"): on the dashboard app, a member who linked it. `sent_to` is
+ * the Microsoft account (UPN) the number-match push goes to.
+ */
+export type ScuteMfaEntraPushOffer = {
+  method: "entra_push";
+  label: string;
+  sent_to: string;
+};
+
+/**
+ * Where a sign-in's Microsoft Authenticator push is
+ * (startMfaEntraPush / pollMfaEntraPush): `number` is what to enter in the
+ * app, once Microsoft shows one. Signed in once it's "completed".
+ */
+export type ScuteMfaEntraPushState = {
+  status: "pending" | "completed" | "denied" | "expired" | "failed";
+  number: string | null;
+  challenge: ScuteChallengeResponse | null;
+  sentTo?: string | null;
 };
 
 export type ScuteMfaRequiredResponse = {
@@ -291,6 +316,8 @@ export type ScuteMfaRequiredResponse = {
    */
   setup_token?: string;
   setup_expires_at?: string;
+  /** Microsoft Authenticator is offered too (`available_methods` has "entra_push"). */
+  entra_push?: ScuteMfaEntraPushOffer;
 };
 
 /**
@@ -417,6 +444,8 @@ export type ScuteSignInStep =
       availableMethods: string[];
       setupToken: string | null;
       setupExpiresAt: string | null;
+      /** Microsoft Authenticator is offered (method "entra_push"), or null. */
+      entraPush?: ScuteMfaEntraPushOffer | null;
     }
   | {
       contactVerificationRequired: true;

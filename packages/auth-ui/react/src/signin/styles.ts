@@ -364,6 +364,17 @@ export const SIGN_IN_CSS = `
   box-decoration-break: clone;
 }
 
+.scute-signin__push-number {
+  margin: 28px 0 0;
+  color: var(--scute-ink-strong);
+  font-family: var(--scute-mono);
+  font-size: 48px;
+  font-weight: 600;
+  line-height: 56px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
 .scute-signin__qr {
   display: flex;
   justify-content: center;

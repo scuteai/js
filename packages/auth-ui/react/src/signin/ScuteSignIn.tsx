@@ -687,6 +687,93 @@ function VerificationStep({ auth }: { auth: ScuteAuthFlow }) {
 
 function MfaStep({ auth }: { auth: ScuteAuthFlow }) {
   const method: string = auth.mfaChallenge?.method ?? "totp";
+  return method === "entra_push" ? <EntraPushStep auth={auth} /> : <MfaCodeStep auth={auth} />;
+}
+
+/** The person's other second factors on the MFA step, to switch to. */
+function OtherMfaMethods({ auth, current, busy, onSwitch }: {
+  auth: ScuteAuthFlow; current: string | null; busy: boolean; onSwitch: (method: string) => void;
+}) {
+  const others = Array.from(
+    new Set(
+      (auth.mfaAvailableMethods ?? [])
+        .map((m: string) => switchableMethod(m))
+        .filter((m): m is string => !!m && m !== current)
+    )
+  );
+  if (others.length === 0) return null;
+  return (
+    <div className="scute-signin__others">
+      <p className="scute-signin__others-label" id="scute-signin-others">Or use another way</p>
+      <div className="scute-signin__others-list" role="group" aria-labelledby="scute-signin-others">
+        {others.map((m) => (
+          <Button key={m} align="start" disabled={auth.mfaSwitching || busy} onClick={() => onSwitch(m)}>
+            {MFA_LABELS[m] ?? m}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The MFA step with Microsoft Authenticator: the number to enter in the app
+ * on the person's phone, while the flow polls the push; a new request when
+ * it was denied or expired; another method to switch to.
+ */
+function EntraPushStep({ auth }: { auth: ScuteAuthFlow }) {
+  const push = auth.mfaEntraPush;
+  const status = push?.status ?? "pending";
+  const over = status === "denied" || status === "expired" || status === "failed";
+  const [sideError, setSideError] = useState<string | null>(null);
+  const switchTo = async (m: string) => setSideError(await auth.switchMfaMethod(m));
+  const retry = async () => setSideError(await auth.retryMfaEntraPush());
+  const sentTo = push?.sentTo ?? auth.mfaEntraPushOffer?.sent_to ?? null;
+  const outcome = status === "denied"
+    ? "The request was denied in Microsoft Authenticator."
+    : status === "expired"
+      ? "The request expired before it was approved."
+      : "The request didn't go through.";
+  const shownError = sideError ? errorText(sideError, null) : over ? (auth.error ? errorText(auth.error, auth.errorCode) : outcome) : null;
+
+  return (
+    <div>
+      <Title focus={false}>One more step</Title>
+      <Lead>Open Microsoft Authenticator on your phone and enter this number.</Lead>
+      {auth.deviceTrustOffered && !over && (
+        <label className="scute-signin__check">
+          <input type="checkbox" checked={!!auth.trustDevice} disabled={status === "completed"}
+                 onChange={(e) => auth.setTrustDevice(e.target.checked)} />
+          {trustDeviceLabel(auth.deviceTrustDays)}
+        </label>
+      )}
+      {!over && (push?.number ? (
+        <p className="scute-signin__push-number" role="status" aria-label={`Number to enter: ${push.number}`}>
+          {push.number}
+        </p>
+      ) : (
+        <Waiting center>{status === "starting" ? "Sending the request" : "Waiting for Microsoft Authenticator"}</Waiting>
+      ))}
+      {status === "completed" && <Waiting center>Signing you in</Waiting>}
+      {sentTo && !over && (
+        <p className="scute-signin__status">
+          Sent to <span className="scute-signin__token">{sentTo}</span>
+        </p>
+      )}
+      {shownError && <ErrorBox id="scute-signin-mfa-error">{shownError}</ErrorBox>}
+      {over && (
+        <Button variant="primary" disabled={auth.mfaSwitching} busy={auth.mfaSwitching} onClick={retry} className="scute-signin__mt-28">
+          Send a new request
+        </Button>
+      )}
+      <OtherMfaMethods auth={auth} current="entra_push" busy={status === "completed"} onSwitch={switchTo} />
+      <Different auth={auth} />
+    </div>
+  );
+}
+
+function MfaCodeStep({ auth }: { auth: ScuteAuthFlow }) {
+  const method: string = auth.mfaChallenge?.method ?? "totp";
   const length = isBackupCode(method) ? 8 : 6;
   const c = useCode(length, auth.submitMfaCode, auth.error);
   // A new method (or a new code for it) starts with empty boxes.
@@ -699,13 +786,6 @@ function MfaStep({ auth }: { auth: ScuteAuthFlow }) {
   });
   const label = MFA_LABELS[method] ?? method;
   const current = switchableMethod(method);
-  const others = Array.from(
-    new Set(
-      (auth.mfaAvailableMethods ?? [])
-        .map((m: string) => switchableMethod(m))
-        .filter((m): m is string => !!m && m !== current)
-    )
-  );
   const canResend = !!auth.mfaChallenge?.delivery_required;
   // A resend or a switch that failed.
   const [sideError, setSideError] = useState<string | null>(null);
@@ -738,18 +818,7 @@ function MfaStep({ auth }: { auth: ScuteAuthFlow }) {
           </button>
         </p>
       )}
-      {others.length > 0 && (
-        <div className="scute-signin__others">
-          <p className="scute-signin__others-label" id="scute-signin-others">Or use another way</p>
-          <div className="scute-signin__others-list" role="group" aria-labelledby="scute-signin-others">
-            {others.map((m) => (
-              <Button key={m} align="start" disabled={auth.mfaSwitching || c.busy} onClick={() => switchTo(m)}>
-                {MFA_LABELS[m] ?? m}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
+      <OtherMfaMethods auth={auth} current={current} busy={c.busy} onSwitch={switchTo} />
       <Different auth={auth} />
     </form>
   );

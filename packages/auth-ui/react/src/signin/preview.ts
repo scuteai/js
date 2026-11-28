@@ -47,6 +47,12 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     mfaGraceDaysRemaining: p.mfaGraceDaysRemaining,
     mfaResent: false,
     mfaSwitching: false,
+    mfaEntraPushOffer: (p.mfaMethods ?? [mfaMethod]).includes("entra_push")
+      ? { method: "entra_push", label: "Microsoft Authenticator", sent_to: email || PREVIEW_EMAIL }
+      : null,
+    mfaEntraPush: view === "mfa_verify" && mfaMethod === "entra_push"
+      ? { token: "preview", status: "pending", number: "42", sentTo: email || PREVIEW_EMAIL }
+      : null,
     deviceTrustOffered: typeof p.deviceTrustDays === "number",
     deviceTrustDays: p.deviceTrustDays ?? null,
     trustDevice: false,
@@ -92,6 +98,7 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     submitMfaCode: neverAccepted,
     resendMfaCode: noFailure,
     switchMfaMethod: noFailure,
+    retryMfaEntraPush: noFailure,
     submitVerificationCode: neverAccepted,
     setUpMfaNow: nothing,
     startMfaSetup: noFailure,

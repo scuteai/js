@@ -4,7 +4,7 @@ import { commitLastUsedMethod, getLastUsedMethod, markLastUsedMethod, pendingLas
 import { useState, useEffect, useRef, useCallback } from "react";
 import { AUTH_CHANGE_EVENTS, useScuteClient, useAuth } from "@scute/react-hooks";
 import { scrubAuthTokensFromUrl } from "@scute/js-core";
-import type { ScuteChallengeResponse, ScuteSignInVerification } from "@scute/js-core";
+import type { ScuteChallengeResponse, ScuteMfaEntraPushOffer, ScuteSignInVerification } from "@scute/js-core";
 import type { ScuteMfaSetupMethod } from "@scute/js-core";
 
 // Magic link status polling: one request at a time, every 2s, for at most 10
@@ -12,6 +12,30 @@ import type { ScuteMfaSetupMethod } from "@scute/js-core";
 const MAGIC_LINK_POLL_INTERVAL_MS = 2000;
 const MAGIC_LINK_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const MAGIC_LINK_TIMEOUT_MESSAGE = "The sign-in link timed out. Please try again.";
+
+// The MFA step's Microsoft Authenticator push (entra_push): one poll at a
+// time, every 2s, until it is approved, denied, expired or failed.
+export const ENTRA_PUSH_POLL_INTERVAL_MS = 2000;
+const ENTRA_PUSH_OUTCOMES: Record<string, MfaEntraPushState["status"]> = {
+  entra_push_denied: "denied",
+  entra_push_expired: "expired",
+  entra_push_failed: "failed",
+};
+
+/**
+ * The MFA step's Microsoft Authenticator push (method "entra_push", view
+ * "mfa_verify"): "starting" while it is sent, "pending" while it waits for
+ * the person (`number` to enter, once Microsoft shows one), then
+ * "completed" (signing in), "denied", "expired" or "failed" (send a new one
+ * with `retryMfaEntraPush`, or switch to another method).
+ */
+export type MfaEntraPushState = {
+  token: string | null;
+  status: "starting" | "pending" | "completed" | "denied" | "expired" | "failed";
+  number: string | null;
+  /** The Microsoft account (UPN) the push goes to. */
+  sentTo: string | null;
+};
 
 /**
  * Seconds between sends of a sign-in link or code. The API allows 5 sends a
@@ -245,6 +269,10 @@ export function useScuteAuthFlow() {
   const [resendError, setResendError] = useState<string | null>(null);
   const [mfaResent, setMfaResent] = useState(false);
   const [mfaSwitching, setMfaSwitching] = useState(false);
+  // Microsoft Authenticator on the MFA step: offered (the sign-in answer's
+  // entra_push), and the push in flight.
+  const [mfaEntraPushOffer, setMfaEntraPushOffer] = useState<ScuteMfaEntraPushOffer | null>(null);
+  const [mfaEntraPush, setMfaEntraPush] = useState<MfaEntraPushState | null>(null);
   // What people sign in with on this app (allowed_identifiers): email, phone or both.
   const [identifierTypes, setIdentifierTypes] = useState<Array<"email" | "phone">>(["email"]);
   // "Trust this device" on the MFA step: the app's days when it lets people
@@ -345,6 +373,7 @@ export function useScuteAuthFlow() {
   const handleMfaResponse = useCallback((data: any) => {
     setMfaChallenge(data.mfaChallenge);
     setMfaAvailableMethods(data.availableMethods || []);
+    setMfaEntraPushOffer(data.entraPush ?? null);
     setMfaGracePeriod(!!data.mfaGracePeriod);
     setMfaGraceDaysRemaining(data.mfaGraceDaysRemaining);
     if (data.mfaEnrollmentRequired) startSetupFrom(data.setupToken, data.availableMethods);
@@ -428,6 +457,8 @@ export function useScuteAuthFlow() {
     setMagicLinkId(null);
     setMfaChallenge(null);
     setMfaAvailableMethods([]);
+    setMfaEntraPushOffer(null);
+    setMfaEntraPush(null);
     setMfaGracePeriod(false);
     setMfaGraceDaysRemaining(undefined);
     setVerification(null);
@@ -582,6 +613,7 @@ export function useScuteAuthFlow() {
         if (pending?.mfa_challenge) {
           setMfaChallenge((current: any) => current ?? pending.mfa_challenge);
           setMfaAvailableMethods((current) => current.length ? current : pending.available_methods || []);
+          setMfaEntraPushOffer((current) => current ?? pending.entra_push ?? null);
         }
         setView("mfa_verify");
       }
@@ -1050,9 +1082,104 @@ export function useScuteAuthFlow() {
     }
   }, [mfaChallenge, scuteClient, fail, clearError]);
 
+  /**
+   * Send a Microsoft Authenticator push for the MFA step (method
+   * "entra_push"): from another method, or again after one was denied,
+   * expired or failed. The flow then polls it every 2s (`mfaEntraPush`) and
+   * signs in once it's approved. Answers an error message, or null.
+   */
+  const startMfaEntraPush = useCallback(async (): Promise<string | null> => {
+    if (!mfaChallenge) return null;
+    setMfaSwitching(true);
+    setMfaResent(false);
+    clearError();
+    const sentTo = mfaEntraPushOffer?.sent_to ?? mfaChallenge.sent_to ?? null;
+    setMfaEntraPush({ token: null, status: "starting", number: null, sentTo });
+    try {
+      const { data, error: startErr } = await scuteClient.startMfaEntraPush(mfaChallenge.token);
+      if (startErr || !data?.challenge) {
+        const message = messageOf(startErr) || "We couldn't send a request to Microsoft Authenticator";
+        fail(startErr, message);
+        setMfaEntraPush({ token: null, status: "failed", number: null, sentTo });
+        return message;
+      }
+      setMfaEntraPush({ token: data.challenge.token, status: "pending", number: data.number ?? null, sentTo: data.sentTo ?? sentTo });
+      setMfaChallenge(data.challenge);
+      return null;
+    } catch (err: any) {
+      fail(err, "We couldn't send a request to Microsoft Authenticator");
+      setMfaEntraPush({ token: null, status: "failed", number: null, sentTo });
+      return messageOf(err) || "We couldn't send a request to Microsoft Authenticator";
+    } finally {
+      setMfaSwitching(false);
+    }
+  }, [mfaChallenge, mfaEntraPushOffer, scuteClient, fail, clearError]);
+
+  // Poll the MFA step's push while it waits: the number to enter, then the
+  // session (the client signs in; SIGNED_IN moves the flow on) or why not.
+  const pushToken = view === "mfa_verify" && mfaChallenge?.method === "entra_push" ? String(mfaChallenge.token) : null;
+  const pushSentTo: string | null = mfaChallenge?.sent_to ?? mfaEntraPushOffer?.sent_to ?? null;
+  const deviceTrustDaysRef = useRef<number | null>(null);
+  deviceTrustDaysRef.current = deviceTrustDays;
+  useEffect(() => {
+    if (!pushToken) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setMfaEntraPush((current) => current?.token === pushToken
+      ? current
+      : { token: pushToken, status: "pending", number: null, sentTo: pushSentTo });
+    const settle = (status: MfaEntraPushState["status"]) =>
+      setMfaEntraPush((current) => current?.token === pushToken ? { ...current, status } : current);
+    const tick = async () => {
+      timer = null;
+      if (stopped) return;
+      let result: Awaited<ReturnType<typeof scuteClient.pollMfaEntraPush>>;
+      try {
+        result = deviceTrustDaysRef.current !== null
+          ? await scuteClient.pollMfaEntraPush(pushToken, { trustDevice: trustDeviceRef.current })
+          : await scuteClient.pollMfaEntraPush(pushToken);
+      } catch {
+        // A dropped request: ask again.
+        if (!stopped) timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      if (stopped) return;
+      const { data, error: pollErr } = result;
+      if (pollErr) {
+        const code = errorCodeOf(pollErr);
+        const outcome = code ? ENTRA_PUSH_OUTCOMES[code] : undefined;
+        const httpStatus = typeof (pollErr as any)?.code === "number" ? (pollErr as any).code : null;
+        if (outcome || (httpStatus !== null && httpStatus >= 400 && httpStatus < 500)) {
+          // Over: denied, expired, failed, or the sign-in's window closed.
+          fail(pollErr, "The Microsoft Authenticator request didn't go through");
+          settle(outcome ?? "failed");
+          return;
+        }
+        timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      if (data && "status" in data && data.status === "pending") {
+        setMfaEntraPush((current) => current?.token === pushToken ? { ...current, number: data.number ?? current.number } : current);
+        timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      // Approved: signed in, or the sign-in's next step (its event moves the flow).
+      settle("completed");
+    };
+    timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+    // pushSentTo only seeds the state for a new push.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pushToken, scuteClient, fail]);
+
   /** Use another MFA method the user has set up (from `mfaAvailableMethods`). */
   const switchMfaMethod = useCallback(async (method: string): Promise<string | null> => {
     if (!mfaChallenge) return null;
+    if (method === "entra_push") return startMfaEntraPush();
+    setMfaEntraPush(null);
     setMfaSwitching(true);
     setMfaResent(false);
     clearError();
@@ -1071,7 +1198,7 @@ export function useScuteAuthFlow() {
     } finally {
       setMfaSwitching(false);
     }
-  }, [mfaChallenge, scuteClient, fail, clearError]);
+  }, [mfaChallenge, scuteClient, fail, clearError, startMfaEntraPush]);
 
   // A setup pass that expired or was used: the sign-in starts over.
   const setupExpired = useCallback((err: any) => {
@@ -1394,6 +1521,13 @@ export function useScuteAuthFlow() {
     mfaResent,
     mfaSwitching,
     /**
+     * Microsoft Authenticator offered on the MFA step (method "entra_push"
+     * in `mfaAvailableMethods`): its label and the account it goes to.
+     */
+    mfaEntraPushOffer,
+    /** The MFA step's Microsoft Authenticator push (`mfaChallenge.method` "entra_push"), or null. */
+    mfaEntraPush,
+    /**
      * "Trust this device" on the MFA step: offered when the app lets people
      * trust devices; `deviceTrustDays` says for how long. `trustDevice` is
      * the box (off by default); submitMfaCode sends it.
@@ -1457,6 +1591,8 @@ export function useScuteAuthFlow() {
     submitMfaCode,
     resendMfaCode,
     switchMfaMethod,
+    /** Send a new Microsoft Authenticator push (after denied, expired or failed). */
+    retryMfaEntraPush: startMfaEntraPush,
     submitVerificationCode,
     setUpMfaNow,
     startMfaSetup,

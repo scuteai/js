@@ -99,6 +99,7 @@ export const MFA_LABELS: Record<string, string> = {
   backup_code: "Backup code",
   backup_codes: "Backup code",
   webauthn: "Passkey",
+  entra_push: "Microsoft Authenticator",
 };
 
 export const MFA_LEADS: Record<string, string> = {
@@ -109,8 +110,10 @@ export const MFA_LEADS: Record<string, string> = {
 };
 
 // Methods a sign-in can switch to without the app's key (TOTP, a text or
-// email code, a backup code), in the challenge's spelling.
+// email code, a backup code, Microsoft Authenticator where it is offered), in
+// the challenge's spelling.
 const SWITCHABLE: Record<string, string> = {
+  entra_push: "entra_push",
   totp: "totp",
   sms: "sms_otp",
   sms_otp: "sms_otp",

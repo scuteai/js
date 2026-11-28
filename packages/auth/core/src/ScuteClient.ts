@@ -95,6 +95,7 @@ import type {
   ScuteOtpResponse,
   ScuteChallengeResponse,
   ScuteMfaRequiredResponse,
+  ScuteMfaEntraPushState,
   ScuteSignInVerification,
   ScuteVerificationRequiredResponse,
   ScuteSignInVerificationRequired,
@@ -870,6 +871,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       availableMethods: mfaPayload.available_methods,
       setupToken: mfaPayload.setup_token ?? null,
       setupExpiresAt: mfaPayload.setup_expires_at ?? null,
+      entraPush: mfaPayload.entra_push ?? null,
     };
   }
 
@@ -1326,6 +1328,73 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
     }
 
     return { data: data.challenge, error: null };
+  }
+
+  /**
+   * The MFA step with Microsoft Authenticator (method "entra_push", offered
+   * where the sign-in answer's `available_methods` has it): a number-match
+   * push replaces the step's current challenge. Poll it with
+   * {@link pollMfaEntraPush}. With the challenge token alone, like
+   * verifyMfaChallenge. Errors: 409 entra_push_unavailable (a push is
+   * already in flight), 422 method_unavailable.
+   * @param currentToken - The MFA step's challenge token (any method, or a
+   *   push that was denied or expired, to send a new one)
+   */
+  async startMfaEntraPush(currentToken: string): Promise<{ data: ScuteMfaEntraPushState | null; error: ScuteError | null }> {
+    const { data, error } = await this.post<{ challenge: ScuteChallengeResponse; status: ScuteMfaEntraPushState["status"]; number?: string | null; sent_to?: string }>(
+      `/challenges/${encodeURIComponent(currentToken)}/entra_push`,
+      {}
+    );
+    if (error) {
+      return { data: null, error };
+    }
+
+    if (this._pendingMfaChallenge) {
+      this._pendingMfaChallenge = { ...this._pendingMfaChallenge, mfa_challenge: data.challenge };
+    }
+    return {
+      data: { status: data.status ?? "pending", number: data.number ?? null, challenge: data.challenge, sentTo: data.sent_to ?? null },
+      error: null,
+    };
+  }
+
+  /**
+   * Where the MFA step's Microsoft Authenticator push is: `number` to enter
+   * while "pending"; once approved, signs in exactly as verifyMfaChallenge
+   * does (status "completed"). A push that was denied, expired or failed is
+   * an error (error_code entra_push_denied, entra_push_expired,
+   * entra_push_failed); start a new one with {@link startMfaEntraPush}.
+   * @param token - The push's challenge token
+   * @param options.trustDevice - As verifyMfaChallenge's
+   */
+  async pollMfaEntraPush(token: string, options?: { trustDevice?: boolean }): Promise<{
+    data: ScuteMfaEntraPushState | ScuteSignInStep | null;
+    error: ScuteError | null;
+    deviceTrusted?: boolean;
+  }> {
+    const trust = typeof options?.trustDevice === "boolean";
+    const { data, error } = await this.post<(ScuteTokenPayload & { device_trusted?: boolean; challenge?: ScuteChallengeResponse }) | { status: "pending"; number?: string | null; challenge: ScuteChallengeResponse }>(
+      `/challenges/${encodeURIComponent(token)}/entra_push/poll`,
+      trust ? { trust_device: options!.trustDevice } : {}
+    );
+    if (error) {
+      return { data: null, error };
+    }
+
+    if (!(data as ScuteTokenPayload).access) {
+      const pending = data as { status: "pending"; number?: string | null; challenge: ScuteChallengeResponse };
+      return { data: { status: pending.status ?? "pending", number: pending.number ?? null, challenge: pending.challenge ?? null }, error: null };
+    }
+
+    // The sign-in may owe another step: a contact to confirm (D15).
+    const nextStep = this._signInStep(data);
+    if (nextStep) return { data: nextStep, error: null };
+
+    this._pendingMfaChallenge = null;
+    const payload = data as ScuteTokenPayload & { device_trusted?: boolean; challenge?: ScuteChallengeResponse };
+    const { error: signInError } = await this.signInWithTokenPayload(payload);
+    const done = { data: signInError ? null : { status: "completed" as const, number: null, challenge: payload.challenge ?? null }, error: signInError ?? null };
+    return trust ? { ...done, deviceTrusted: payload.device_trusted === true } : done;
   }
 
   /**
