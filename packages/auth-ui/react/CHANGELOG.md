@@ -1,5 +1,50 @@
 # @scute/auth-ui-react
 
+## 0.4.0-next.6
+
+### Minor Changes
+
+- 5c475f5: 2FA setup prompt. `ScuteSignIn` shows "Secure your account with 2FA" after sign-in when the app asks people without a second factor to set one up (app setting `mfa_setup_prompt`, MFA optional): avatar or initials, a button for the first allowed factor that sets it up inline (authenticator app: QR code, code, recovery codes when the app allows backup codes), "Use another method" and "Skip setup". Grace period and D17 nudges are unchanged. New `ScuteSecureAccountPrompt` component (built on `useSecureAccount`) and `useMfaSetupPrompt()` hook (`shouldPrompt`, `dismiss` per browser session) for pages with their own sign-in. `useScuteAuthFlow` returns `mfaSetupPrompt`, `mfaBackupCodes`, `mfaBackupCodesAllowed`, `appName` and `finishMfaSetup`; `startMfaSetup` works straight from the nudge. `useSecureAccount` returns `appName`, and `submitCode` resolves to whether the code was accepted. Core: `ScuteMfaEnrollmentSuggestion.mfa_setup_prompt`, `ScuteMfaStatus` (with `setup_prompt`) as the type of `getMfaStatus()`, and `mfa_policy`, `mfa_methods_allowed`, `mfa_setup_prompt` on `ScuteAppData`.
+
+  Microsoft Authenticator on the MFA step (method `entra_push`, the dashboard's linked Authenticator). Core: `startMfaEntraPush(token)` sends a number-match push in place of the step's challenge, `pollMfaEntraPush(token, { trustDevice })` answers `{ status, number }` while pending and signs in like `verifyMfaChallenge` once approved (errors `entra_push_denied`, `entra_push_expired`, `entra_push_failed`); the MFA step's `entraPush` offer and `ScuteChallengeResponse.sent_to`. `useScuteAuthFlow` polls the push every 2s (`mfaEntraPush`: status, number, sentTo; `mfaEntraPushOffer`), `retryMfaEntraPush` after denied or expired, and `switchMfaMethod("entra_push")` switches to it. `ScuteSignIn` shows the number to enter, "Send a new request", and the other methods.
+
+- d921a80: `ScuteSignIn` (and `ScuteAuthGate`) tag the way this browser last signed in "Last used": the Continue button after an email, phone, passkey or SSO sign-in, "Continue with Google" after Google. Shown only when the first step offers more than one way; `showLastUsed={false}` turns it off. Kept in localStorage, nothing is sent. `useScuteAuthFlow` returns `lastUsedMethod`; `markLastUsedMethod("sso")` notes a sign-in your page starts itself, `getLastUsedMethod()` reads it. `preview` takes `lastUsed`.
+- 7f2e463: Attack protection on the device that asked for a magic link (R2): its status can answer 202 with a code to verify, or 403 `security_block`.
+
+  - `signInWithMagicLinkStatus(payload, magicLinkId?)` and `signInWithMagicLinkId` answer the 202 as `{ verificationRequired: true, verification, reason, threats }` with the `verification_required` event, instead of `MagicLinkWindowClosedError`. `verifySignInVerification(code)` then verifies the code and asks the link's status again: signed in, this device's own step (MFA, a factor to set up, a contact to confirm), or the closed window. It also takes `{ challengeToken, magicLinkId }`. New type: `ScuteSignInVerificationRequired`.
+  - useScuteAuthFlow stops polling on the 202 and shows `verification_required`; the code signs in through the link's status (or moves to this device's MFA step, or back to waiting while the other device finishes). A 403 `security_block`, `ip_blocked`, `country_blocked`, `user_banned` or `user_suspended` while waiting stops polling and shows `error` with `errorCode`. `SignInRefusalCode` includes `security_block`.
+
+- c6c0ea0: Sign-in and MFA owner decisions (D2, D11, D13, D14, D15, D16, D17, D18, D20):
+
+  - D18: a sign-in where MFA is required and no factor of the person's counts (`mfaEnrollmentRequired` with a `setupToken`) can set one up without a session: `enrollMfaWithSetupToken(setupToken, method, secretData?)` and `verifyMfaEnrollmentWithSetupToken(setupToken, enrollmentId, code)` (header `X-Scute-Setup-Token`, `SCUTE_SETUP_TOKEN_HEADER`). Verifying the factor finishes the sign-in. `MFA_ENROLLMENT_REQUIRED` is unchanged; the setup token is on its return value and on `pendingMfaChallenge`.
+  - D17: optional MFA where the app no longer accepts the person's factors signs in and suggests another one: `pendingMfaEnrollmentSuggestion.mfa_factor_not_allowed` (no grace days then), with `MFA_ENROLLMENT_SUGGESTED` as before. ScuteSignIn says "This app no longer accepts your second step" and can set one up right there with the new session.
+  - An email or phone to confirm first: every sign-in path answers `{ contactVerificationRequired, field, challenge, setupToken }` with the new `contact_verification_required` event (`pendingContactVerification`). `addSignInContact`, `verifyContactVerification` and `resendContactVerification` finish it; the answer is a session or the next step, through the same handler (also after `verifyMfaChallenge`).
+  - `signInWithMagicLinkStatus` takes the waiting device's own steps (MFA, a factor to set up, a contact to confirm).
+  - A step-up or custom challenge link that signs nobody in: `verifyMagicLinkToken` answers `{ challengeCompleted: true, signedIn: false, intent, intentFields }`.
+  - A refresh refused with 403 `ip_blocked` or `country_blocked` keeps the session. A 401 `session_idle` ends it as before, and `sessionEndReason` says "session_idle". The Next.js refresh handler keeps the cookies on those 403s, and the App Router handler sends `request.ip` as the person's address where Next.js provides it.
+  - ScuteSignIn: sets up an authenticator app, text or email code when the sign-in needs one (instead of "contact support"), asks to confirm an email or phone, says "Finish on the other device" while the link's device finishes, shows "Verified" for a challenge link, explains `sign_in_method_disabled` and an idle sign-out, and says "link" or "code" as the app sends.
+
+- 91100a2: "Trust this device". `ScuteSignIn` shows a "Trust this device for N days" checkbox on the MFA step when the app lets people trust devices (the app config's `device_trust_enabled` and `device_trust_days`). It is off until ticked and sent with the code. `useScuteAuthFlow` exposes `deviceTrustOffered`, `deviceTrustDays`, `trustDevice` and `setTrustDevice`, and the `preview` prop takes `deviceTrustDays`.
+
+  In `@scute/js-core`: `verifyMfaChallenge(token, code, { trustDevice })` asks to trust the device on the MFA step and answers `deviceTrusted`; without the option it sends and answers what it did before. New `listTrustedDevices()`, `trustThisDevice()` and `untrustDevice(id)` for the signed-in person's devices.
+
+### Patch Changes
+
+- 18330c0: `useScuteAuthFlow`: a refused final token exchange now shows the error view instead of stalling; the authenticator secret is cleared from state after enrolling through the setup pass; the auth listener subscribes once instead of on every view change; a `SIGNED_IN` that lands before initialization finishes is no longer replaced by the login view; the code path keeps the MFA grace-period fields. `useSecureAccount`: returned `{ error }` results from `getAppData`/`listMfaMethods` are reported in `error`, and passkey enrollment reads the current user's `webauthn_enabled`. `useSessions().revoke()` on this device's own session signs out locally.
+- 888d73f: `useScuteAuthFlow` (and so `ScuteSignIn`) shows the passkey offer and the MFA grace-period nudge, which both say "You're signed in", only after the token exchange has stored the session (and a Next.js handler has set its cookies). Before, they showed while the exchange was still running, so leaving the page then lost the sign-in. A refused exchange now shows the error view instead of the passkey offer.
+- a2df918: ScuteSignIn: during an MFA grace period the nudge offers "Set one up now" (the allowed methods: authenticator app, text message, email) next to "Not now", instead of only pointing to account settings. Setting up an authenticator app inside the sign-in shows a QR code of the otpauth link (new dependency `uqr`), with the link and key kept for phones and typing.
+- Updated dependencies [5c475f5]
+- Updated dependencies [0545e2a]
+- Updated dependencies [91100a2]
+- Updated dependencies [ed6b3e9]
+- Updated dependencies [7f2e463]
+- Updated dependencies [c6c0ea0]
+- Updated dependencies [60de266]
+- Updated dependencies [60de266]
+- Updated dependencies [91100a2]
+  - @scute/js-core@0.10.0-next.6
+  - @scute/react-hooks@0.9.0-next.6
+
 ## 0.4.0-next.5
 
 ### Patch Changes
