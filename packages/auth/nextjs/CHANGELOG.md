@@ -1,5 +1,49 @@
 # @scute/nextjs-handlers
 
+## 0.9.0-next.7
+
+### Minor Changes
+
+- 60de266: Auth handler and cookie adapter fixes.
+
+  - `/auth/refresh` with no refresh cookie only exchanges an access cookie issued in the last 30 seconds (the sign-in rule); otherwise, and with no session at all, it answers 401 (was 200 `{"access":null}`).
+  - A 5xx or unreachable upstream on `/auth/refresh` keeps the cookies and answers 502/503; only a rejected refresh token signs out.
+  - Sign-in validates the presented token before clearing the existing session.
+  - Unknown handler paths answer 400 without any upstream call.
+  - The Pages server and middleware cookie adapters read the last Set-Cookie write, so a deleted cookie is never read back; a missing middleware cookie reads as null.
+
+### Patch Changes
+
+- 0545e2a: Set up and manage authorization from your backend with the secret key (an owner or admin key), and read what Scute decided:
+
+  - Policy: `admin.authzResources()`, `authzCreateResource`, `authzUpdateResource`, `authzDeleteResource` (a resource's actions are its permissions, like `project:edit`); `authzPermissions()`, `authzCreatePermission`, `authzUpdatePermission` (turn on a step-up with `requires_verification`, or `requires_approval`), `authzDeletePermission`; `authzRoles()`, `authzCreateRole` (a grant can carry a condition), `authzUpdateRole`, `authzDeleteRole` (`reassignTo` moves the people who hold it); `authzUserRoles`, `authzAssignRole` (optionally until `expiresAt`), `authzRevokeRole`; and `authzSettings()` / `authzUpdateSettings`.
+  - `admin.authzVerifyStepUp(token, code)` checks the code a user typed against a step-up challenge (the token `authzStartStepUp` returned). A wrong code is an error whose `json.remaining_attempts` says how many tries are left.
+  - `admin.authzDecisions({ userId, decision, permission, resource, reason, agentId, taskId, since, until, limit, before })` lists the decision log, newest first; pass `next` from the answer as `before` for the older page.
+  - The types are exported (`AuthzPolicyRole`, `AuthzPolicyPermission`, `AuthzPolicyResource`, `AuthzSettings`, `AuthzLoggedDecision`, ...), and `@scute/nextjs-handlers` re-exports them.
+
+- ed6b3e9: The internal handler's 401 for a rejected refresh no longer declares `Content-Type: application/json` with an empty body.
+- c6c0ea0: Sign-in and MFA owner decisions (D2, D11, D13, D14, D15, D16, D17, D18, D20):
+
+  - D18: a sign-in where MFA is required and no factor of the person's counts (`mfaEnrollmentRequired` with a `setupToken`) can set one up without a session: `enrollMfaWithSetupToken(setupToken, method, secretData?)` and `verifyMfaEnrollmentWithSetupToken(setupToken, enrollmentId, code)` (header `X-Scute-Setup-Token`, `SCUTE_SETUP_TOKEN_HEADER`). Verifying the factor finishes the sign-in. `MFA_ENROLLMENT_REQUIRED` is unchanged; the setup token is on its return value and on `pendingMfaChallenge`.
+  - D17: optional MFA where the app no longer accepts the person's factors signs in and suggests another one: `pendingMfaEnrollmentSuggestion.mfa_factor_not_allowed` (no grace days then), with `MFA_ENROLLMENT_SUGGESTED` as before. ScuteSignIn says "This app no longer accepts your second step" and can set one up right there with the new session.
+  - An email or phone to confirm first: every sign-in path answers `{ contactVerificationRequired, field, challenge, setupToken }` with the new `contact_verification_required` event (`pendingContactVerification`). `addSignInContact`, `verifyContactVerification` and `resendContactVerification` finish it; the answer is a session or the next step, through the same handler (also after `verifyMfaChallenge`).
+  - `signInWithMagicLinkStatus` takes the waiting device's own steps (MFA, a factor to set up, a contact to confirm).
+  - A step-up or custom challenge link that signs nobody in: `verifyMagicLinkToken` answers `{ challengeCompleted: true, signedIn: false, intent, intentFields }`.
+  - A refresh refused with 403 `ip_blocked` or `country_blocked` keeps the session. A 401 `session_idle` ends it as before, and `sessionEndReason` says "session_idle". The Next.js refresh handler keeps the cookies on those 403s, and the App Router handler sends `request.ip` as the person's address where Next.js provides it.
+  - ScuteSignIn: sets up an authenticator app, text or email code when the sign-in needs one (instead of "contact support"), asks to confirm an email or phone, says "Finish on the other device" while the link's device finishes, shows "Verified" for a challenge link, explains `sign_in_method_disabled` and an idle sign-out, and says "link" or "code" as the app sends.
+
+- Updated dependencies [5c475f5]
+- Updated dependencies [0545e2a]
+- Updated dependencies [91100a2]
+- Updated dependencies [ed6b3e9]
+- Updated dependencies [7f2e463]
+- Updated dependencies [c6c0ea0]
+- Updated dependencies [60de266]
+- Updated dependencies [60de266]
+- Updated dependencies [91100a2]
+  - @scute/js-core@0.10.0-next.6
+  - @scute/react-hooks@0.9.0-next.6
+
 ## 0.9.0-next.6
 
 ### Patch Changes

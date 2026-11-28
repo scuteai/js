@@ -1,5 +1,62 @@
 # @scute/js-core
 
+## 0.10.0-next.6
+
+### Minor Changes
+
+- 5c475f5: 2FA setup prompt. `ScuteSignIn` shows "Secure your account with 2FA" after sign-in when the app asks people without a second factor to set one up (app setting `mfa_setup_prompt`, MFA optional): avatar or initials, a button for the first allowed factor that sets it up inline (authenticator app: QR code, code, recovery codes when the app allows backup codes), "Use another method" and "Skip setup". Grace period and D17 nudges are unchanged. New `ScuteSecureAccountPrompt` component (built on `useSecureAccount`) and `useMfaSetupPrompt()` hook (`shouldPrompt`, `dismiss` per browser session) for pages with their own sign-in. `useScuteAuthFlow` returns `mfaSetupPrompt`, `mfaBackupCodes`, `mfaBackupCodesAllowed`, `appName` and `finishMfaSetup`; `startMfaSetup` works straight from the nudge. `useSecureAccount` returns `appName`, and `submitCode` resolves to whether the code was accepted. Core: `ScuteMfaEnrollmentSuggestion.mfa_setup_prompt`, `ScuteMfaStatus` (with `setup_prompt`) as the type of `getMfaStatus()`, and `mfa_policy`, `mfa_methods_allowed`, `mfa_setup_prompt` on `ScuteAppData`.
+
+  Microsoft Authenticator on the MFA step (method `entra_push`, the dashboard's linked Authenticator). Core: `startMfaEntraPush(token)` sends a number-match push in place of the step's challenge, `pollMfaEntraPush(token, { trustDevice })` answers `{ status, number }` while pending and signs in like `verifyMfaChallenge` once approved (errors `entra_push_denied`, `entra_push_expired`, `entra_push_failed`); the MFA step's `entraPush` offer and `ScuteChallengeResponse.sent_to`. `useScuteAuthFlow` polls the push every 2s (`mfaEntraPush`: status, number, sentTo; `mfaEntraPushOffer`), `retryMfaEntraPush` after denied or expired, and `switchMfaMethod("entra_push")` switches to it. `ScuteSignIn` shows the number to enter, "Send a new request", and the other methods.
+
+- 0545e2a: Set up and manage authorization from your backend with the secret key (an owner or admin key), and read what Scute decided:
+
+  - Policy: `admin.authzResources()`, `authzCreateResource`, `authzUpdateResource`, `authzDeleteResource` (a resource's actions are its permissions, like `project:edit`); `authzPermissions()`, `authzCreatePermission`, `authzUpdatePermission` (turn on a step-up with `requires_verification`, or `requires_approval`), `authzDeletePermission`; `authzRoles()`, `authzCreateRole` (a grant can carry a condition), `authzUpdateRole`, `authzDeleteRole` (`reassignTo` moves the people who hold it); `authzUserRoles`, `authzAssignRole` (optionally until `expiresAt`), `authzRevokeRole`; and `authzSettings()` / `authzUpdateSettings`.
+  - `admin.authzVerifyStepUp(token, code)` checks the code a user typed against a step-up challenge (the token `authzStartStepUp` returned). A wrong code is an error whose `json.remaining_attempts` says how many tries are left.
+  - `admin.authzDecisions({ userId, decision, permission, resource, reason, agentId, taskId, since, until, limit, before })` lists the decision log, newest first; pass `next` from the answer as `before` for the older page.
+  - The types are exported (`AuthzPolicyRole`, `AuthzPolicyPermission`, `AuthzPolicyResource`, `AuthzSettings`, `AuthzLoggedDecision`, ...), and `@scute/nextjs-handlers` re-exports them.
+
+- 91100a2: "Sign in as this user" hands the session to your app through a one-time link instead of a token. The link opens your sign-in page with `?sct_imp=<code>`, a short-lived code that works once. `AuthContextProvider` takes it on its own: it removes the code from the address bar, swaps it for the session as the user and switches to it like `beginImpersonation`, so `useImpersonation` shows your banner. Turn this off with `acceptImpersonationHandoff={false}`.
+
+  In `@scute/js-core`: `signInWithImpersonationHandoff(code?)`, `getImpersonationHandoffCode(url?)`, `admin.createImpersonationHandoff(userId, params)` (answers the link instead of the token), the `SCUTE_IMPERSONATION_HANDOFF_PARAM` constant, and `scrubAuthTokensFromUrl` also removes `sct_imp`.
+
+- 7f2e463: Attack protection on the device that asked for a magic link (R2): its status can answer 202 with a code to verify, or 403 `security_block`.
+
+  - `signInWithMagicLinkStatus(payload, magicLinkId?)` and `signInWithMagicLinkId` answer the 202 as `{ verificationRequired: true, verification, reason, threats }` with the `verification_required` event, instead of `MagicLinkWindowClosedError`. `verifySignInVerification(code)` then verifies the code and asks the link's status again: signed in, this device's own step (MFA, a factor to set up, a contact to confirm), or the closed window. It also takes `{ challengeToken, magicLinkId }`. New type: `ScuteSignInVerificationRequired`.
+  - useScuteAuthFlow stops polling on the 202 and shows `verification_required`; the code signs in through the link's status (or moves to this device's MFA step, or back to waiting while the other device finishes). A 403 `security_block`, `ip_blocked`, `country_blocked`, `user_banned` or `user_suspended` while waiting stops polling and shows `error` with `errorCode`. `SignInRefusalCode` includes `security_block`.
+
+- c6c0ea0: Sign-in and MFA owner decisions (D2, D11, D13, D14, D15, D16, D17, D18, D20):
+
+  - D18: a sign-in where MFA is required and no factor of the person's counts (`mfaEnrollmentRequired` with a `setupToken`) can set one up without a session: `enrollMfaWithSetupToken(setupToken, method, secretData?)` and `verifyMfaEnrollmentWithSetupToken(setupToken, enrollmentId, code)` (header `X-Scute-Setup-Token`, `SCUTE_SETUP_TOKEN_HEADER`). Verifying the factor finishes the sign-in. `MFA_ENROLLMENT_REQUIRED` is unchanged; the setup token is on its return value and on `pendingMfaChallenge`.
+  - D17: optional MFA where the app no longer accepts the person's factors signs in and suggests another one: `pendingMfaEnrollmentSuggestion.mfa_factor_not_allowed` (no grace days then), with `MFA_ENROLLMENT_SUGGESTED` as before. ScuteSignIn says "This app no longer accepts your second step" and can set one up right there with the new session.
+  - An email or phone to confirm first: every sign-in path answers `{ contactVerificationRequired, field, challenge, setupToken }` with the new `contact_verification_required` event (`pendingContactVerification`). `addSignInContact`, `verifyContactVerification` and `resendContactVerification` finish it; the answer is a session or the next step, through the same handler (also after `verifyMfaChallenge`).
+  - `signInWithMagicLinkStatus` takes the waiting device's own steps (MFA, a factor to set up, a contact to confirm).
+  - A step-up or custom challenge link that signs nobody in: `verifyMagicLinkToken` answers `{ challengeCompleted: true, signedIn: false, intent, intentFields }`.
+  - A refresh refused with 403 `ip_blocked` or `country_blocked` keeps the session. A 401 `session_idle` ends it as before, and `sessionEndReason` says "session_idle". The Next.js refresh handler keeps the cookies on those 403s, and the App Router handler sends `request.ip` as the person's address where Next.js provides it.
+  - ScuteSignIn: sets up an authenticator app, text or email code when the sign-in needs one (instead of "contact support"), asks to confirm an email or phone, says "Finish on the other device" while the link's device finishes, shows "Verified" for a challenge link, explains `sign_in_method_disabled` and an idle sign-out, and says "link" or "code" as the app sends.
+
+- 60de266: Security and session fixes from the test-suite sweep.
+
+  - `ScuteLocalAuthz` verifies the policy snapshot's RS256 signature against the app's JWKS (audience, type, expiry) before deciding from it, and asks the API when there is no verified snapshot, it is past `exp`, or it is older than `maxStaleMs` (new option; default 5 × `refreshMs`, at least 60s). New `ScuteAdminApi.authzJwks()` and `verifiedAuthzSnapshot()`.
+  - Only idempotent requests (GET, HEAD, DELETE) are retried; POST/PUT/PATCH are sent once. A 204/205 answer is a success with `data: null`.
+  - `verifyMagicLinkToken(token, url?)` and the sct_sk path: the sign-in result is checked (its error is returned), `signInWithMagicLinkToken` signs in once, sct_sk/sct_oauth are read from the given url, and nothing throws outside a browser (`getMagicLinkToken()` returns null there).
+  - `beginImpersonation` keeps the support person's tokens HttpOnly on the server and restores the own session when the session as the user is refused.
+  - Auth events and the cross-tab channel never carry the refresh token; an inbound cross-tab event's session and user are read again, not trusted.
+  - Session cookies are Secure by default (an adapter's own `secure` wins; plain-http localhost pages go without).
+  - A legacy unsuffixed session token is migrated, or deleted on sign-out, only when its claims name this app (`aud`, `app_id` or `appId`).
+  - `autoRefreshToken: false` is no longer overridden by the app's `auto_refresh`; with auto refresh off an expired session is not reported or sent upstream; an expiring browser session with nothing to refresh with emits `SIGNED_OUT`; a failed app-data load at construction is retried on the next call; `TOKEN_REFRESHED` is emitted after the new tokens are saved, with the session; `getAuthToken()` refreshes first and never returns an expired token.
+  - `signOut()` revokes with the stored token when the pre-signout refresh fails transiently, and returns false when the server could not be told.
+  - `cancelChallenge` clears the pending sign-in MFA challenge it cancels.
+  - Tokens with a non-numeric `exp` are refused; `isMaybePhoneNumber` needs a digit; `addDevice` returns an error (not a rejection) when registration options are missing; `getMeaningfulError` falls back to the generic message.
+  - New export `SESSION_EVENTS`.
+
+- 91100a2: "Trust this device". `ScuteSignIn` shows a "Trust this device for N days" checkbox on the MFA step when the app lets people trust devices (the app config's `device_trust_enabled` and `device_trust_days`). It is off until ticked and sent with the code. `useScuteAuthFlow` exposes `deviceTrustOffered`, `deviceTrustDays`, `trustDevice` and `setTrustDevice`, and the `preview` prop takes `deviceTrustDays`.
+
+  In `@scute/js-core`: `verifyMfaChallenge(token, code, { trustDevice })` asks to trust the device on the MFA step and answers `deviceTrusted`; without the option it sends and answers what it did before. New `listTrustedDevices()`, `trustThisDevice()` and `untrustDevice(id)` for the signed-in person's devices.
+
+### Patch Changes
+
+- ed6b3e9: A secret key passed to a browser client is now ignored (with the existing warning) instead of being sent on admin requests, where anyone loading the page could read it.
+
 ## 0.10.0-next.5
 
 ### Patch Changes

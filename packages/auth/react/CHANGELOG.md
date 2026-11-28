@@ -1,5 +1,29 @@
 # @scute/react
 
+## 0.9.0-next.6
+
+### Minor Changes
+
+- 91100a2: "Sign in as this user" hands the session to your app through a one-time link instead of a token. The link opens your sign-in page with `?sct_imp=<code>`, a short-lived code that works once. `AuthContextProvider` takes it on its own: it removes the code from the address bar, swaps it for the session as the user and switches to it like `beginImpersonation`, so `useImpersonation` shows your banner. Turn this off with `acceptImpersonationHandoff={false}`.
+
+  In `@scute/js-core`: `signInWithImpersonationHandoff(code?)`, `getImpersonationHandoffCode(url?)`, `admin.createImpersonationHandoff(userId, params)` (answers the link instead of the token), the `SCUTE_IMPERSONATION_HANDOFF_PARAM` constant, and `scrubAuthTokensFromUrl` also removes `sct_imp`.
+
+- 60de266: - `useMfaVerify` does not report `verified` when the code leads to a further sign-in step; the step is exposed as `nextStep`.
+  - `useFactorList` makes no request while signed out (empty list, no error) and reloads when the signed-in user changes.
+  - `AuthContextProvider` uses js-core's `SESSION_EVENTS`.
+
+### Patch Changes
+
+- Updated dependencies [5c475f5]
+- Updated dependencies [0545e2a]
+- Updated dependencies [91100a2]
+- Updated dependencies [ed6b3e9]
+- Updated dependencies [7f2e463]
+- Updated dependencies [c6c0ea0]
+- Updated dependencies [60de266]
+- Updated dependencies [91100a2]
+  - @scute/js-core@0.10.0-next.6
+
 ## 0.9.0-next.5
 
 ### Patch Changes
