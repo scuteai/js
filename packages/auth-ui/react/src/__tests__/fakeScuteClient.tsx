@@ -239,6 +239,9 @@ export function createFakeClient(overrides: Record<string, unknown> = {}) {
     })),
     resendChallenge: vi.fn(),
     switchMfaMethod: vi.fn(),
+    // The MFA step's Microsoft Authenticator push (entra_push).
+    startMfaEntraPush: vi.fn(),
+    pollMfaEntraPush: vi.fn(async () => ({ data: { status: "pending", number: null, challenge: null }, error: null })),
     signInWithOAuthProvider: vi.fn(),
     pendingMfaChallenge: null as any,
     pendingMfaEnrollmentSuggestion: null as any,
@@ -256,6 +259,10 @@ export function createFakeClient(overrides: Record<string, unknown> = {}) {
     verifyMfaEnrollment: vi.fn(),
     removeMfaMethod: vi.fn(),
     generateBackupCodes: vi.fn(),
+    getMfaStatus: vi.fn(async () => ({
+      data: { mfa_required: false, mfa_enabled: false, available_methods: [], setup_prompt: false },
+      error: null,
+    })),
     listUserSessions: vi.fn(async () => ({ data: [], error: null })),
     revokeSession: vi.fn(),
     updateUserMeta: vi.fn(),

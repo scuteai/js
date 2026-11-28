@@ -20,6 +20,9 @@ const LIGHT = `
   --scute-accent-default: #2a2e3a;
   --scute-accent-ink-default: #fafaf9;
   --scute-shadow: 0 1px 2px rgba(16, 17, 20, 0.04), 0 12px 32px rgba(16, 17, 20, 0.06);
+  --scute-nudge-default: #f5a524;
+  --scute-nudge-ink-default: #ffffff;
+  --scute-nudge-glow-default: 30%;
   color-scheme: light;
 `;
 
@@ -38,6 +41,9 @@ const DARK = `
   --scute-accent-default: #ededeb;
   --scute-accent-ink-default: #16161a;
   --scute-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.3);
+  --scute-nudge-default: #f5a524;
+  --scute-nudge-ink-default: #1b1404;
+  --scute-nudge-glow-default: 18%;
   color-scheme: dark;
 `;
 
@@ -49,6 +55,8 @@ export const SIGN_IN_CSS = `
   --scute-accent-ink-color: var(--scute-accent-ink, var(--scute-accent-ink-default));
   --scute-token-bg-color: var(--scute-token-bg, var(--scute-token-bg-default));
   --scute-token-ink-color: var(--scute-token-ink, var(--scute-token-ink-default));
+  --scute-nudge-color: var(--scute-nudge, var(--scute-nudge-default));
+  --scute-nudge-ink-color: var(--scute-nudge-ink, var(--scute-nudge-ink-default));
   --scute-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   box-sizing: border-box;
   display: flex;
@@ -356,6 +364,17 @@ export const SIGN_IN_CSS = `
   box-decoration-break: clone;
 }
 
+.scute-signin__push-number {
+  margin: 28px 0 0;
+  color: var(--scute-ink-strong);
+  font-family: var(--scute-mono);
+  font-size: 48px;
+  font-weight: 600;
+  line-height: 56px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
 .scute-signin__qr {
   display: flex;
   justify-content: center;
@@ -433,6 +452,153 @@ export const SIGN_IN_CSS = `
   border-radius: 2px;
 }
 .scute-signin__link:hover { color: var(--scute-ink); }
+
+/* "Secure your account with 2FA": the setup prompt card (ScuteSignIn's
+   setup prompt, ScuteSecureAccountPrompt). The amber is --scute-nudge. */
+.scute-nudge {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 36px 24px 24px;
+  overflow: hidden;
+  border: 1px solid var(--scute-line);
+  border-radius: calc(var(--scute-r) + 6px);
+  background: var(--scute-panel);
+  box-shadow: var(--scute-shadow);
+  text-align: center;
+}
+.scute-nudge::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: -1;
+  height: 180px;
+  background:
+    radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--scute-nudge-color) var(--scute-nudge-glow, var(--scute-nudge-glow-default)), transparent) 0%, transparent 70%);
+  pointer-events: none;
+}
+.scute-signin[data-scute-layout="card"] .scute-nudge {
+  padding: 8px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.scute-signin[data-scute-layout="card"] .scute-nudge::before { inset: -40px -32px auto -32px; border-radius: calc(var(--scute-r) + 6px) calc(var(--scute-r) + 6px) 0 0; }
+.scute-nudge__avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 999px;
+  background: var(--scute-panel);
+  border: 1px solid var(--scute-line);
+  box-shadow: 0 1px 2px rgba(16, 17, 20, 0.06), 0 6px 16px rgba(16, 17, 20, 0.08);
+  color: var(--scute-ink-strong);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.scute-nudge__avatar img { width: 100%; height: 100%; border-radius: 999px; object-fit: cover; }
+.scute-nudge__badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid var(--scute-panel);
+  background: var(--scute-nudge-color);
+  color: var(--scute-nudge-ink-color);
+}
+.scute-nudge__title {
+  margin-top: 20px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--scute-ink-strong);
+  outline: none;
+}
+.scute-nudge__lead {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--scute-ink-muted);
+}
+.scute-nudge__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 24px;
+  text-align: left;
+}
+.scute-nudge__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--scute-line);
+  border-radius: var(--scute-r);
+  background: var(--scute-panel);
+}
+.scute-nudge__tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: max(calc(var(--scute-r) - 2px), 0px);
+  border: 1px solid var(--scute-line);
+  background: var(--scute-bg);
+  color: var(--scute-ink-strong);
+}
+.scute-nudge__row-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--scute-ink-strong);
+}
+.scute-nudge__row-body {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--scute-ink-muted);
+}
+.scute-nudge__foot {
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--scute-ink-soft);
+}
+.scute-nudge .scute-signin__btn { margin-top: 16px; }
+.scute-nudge .scute-signin__text-btn { margin-top: 14px; text-decoration: none; }
+.scute-nudge .scute-signin__text-btn:hover { text-decoration: underline; }
+.scute-nudge[data-step="setup"] { text-align: left; }
+.scute-nudge[data-step="setup"] .scute-nudge__title { margin-top: 0; }
+
+.scute-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 20px 0 0;
+  padding: 16px;
+  list-style: none;
+  border: 1px solid var(--scute-line);
+  border-radius: var(--scute-r);
+  background: var(--scute-bg);
+  font-family: var(--scute-mono);
+  font-size: 15px;
+  line-height: 22px;
+  text-align: center;
+  color: var(--scute-ink-strong);
+}
 
 .scute-signin__sr-only {
   position: absolute;

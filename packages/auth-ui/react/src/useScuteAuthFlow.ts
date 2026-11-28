@@ -4,7 +4,7 @@ import { commitLastUsedMethod, getLastUsedMethod, markLastUsedMethod, pendingLas
 import { useState, useEffect, useRef, useCallback } from "react";
 import { AUTH_CHANGE_EVENTS, useScuteClient, useAuth } from "@scute/react-hooks";
 import { scrubAuthTokensFromUrl } from "@scute/js-core";
-import type { ScuteChallengeResponse, ScuteSignInVerification } from "@scute/js-core";
+import type { ScuteChallengeResponse, ScuteMfaEntraPushOffer, ScuteSignInVerification } from "@scute/js-core";
 import type { ScuteMfaSetupMethod } from "@scute/js-core";
 
 // Magic link status polling: one request at a time, every 2s, for at most 10
@@ -12,6 +12,30 @@ import type { ScuteMfaSetupMethod } from "@scute/js-core";
 const MAGIC_LINK_POLL_INTERVAL_MS = 2000;
 const MAGIC_LINK_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const MAGIC_LINK_TIMEOUT_MESSAGE = "The sign-in link timed out. Please try again.";
+
+// The MFA step's Microsoft Authenticator push (entra_push): one poll at a
+// time, every 2s, until it is approved, denied, expired or failed.
+export const ENTRA_PUSH_POLL_INTERVAL_MS = 2000;
+const ENTRA_PUSH_OUTCOMES: Record<string, MfaEntraPushState["status"]> = {
+  entra_push_denied: "denied",
+  entra_push_expired: "expired",
+  entra_push_failed: "failed",
+};
+
+/**
+ * The MFA step's Microsoft Authenticator push (method "entra_push", view
+ * "mfa_verify"): "starting" while it is sent, "pending" while it waits for
+ * the person (`number` to enter, once Microsoft shows one), then
+ * "completed" (signing in), "denied", "expired" or "failed" (send a new one
+ * with `retryMfaEntraPush`, or switch to another method).
+ */
+export type MfaEntraPushState = {
+  token: string | null;
+  status: "starting" | "pending" | "completed" | "denied" | "expired" | "failed";
+  number: string | null;
+  /** The Microsoft account (UPN) the push goes to. */
+  sentTo: string | null;
+};
 
 /**
  * Seconds between sends of a sign-in link or code. The API allows 5 sends a
@@ -175,7 +199,9 @@ export type AuthFlowView =
  *   "mfa_enroll" with `mfaSetup`: `startMfaSetup`, `submitMfaSetupCode`,
  *   D18), or right after signing in when the app no longer accepts the
  *   person's second step (view "mfa_enroll_suggest" with
- *   `mfaFactorNotAllowed`: `setUpMfaNow`, D17)
+ *   `mfaFactorNotAllowed`: `setUpMfaNow`, D17), or when the app asks people
+ *   with no second factor to set one up (`mfaSetupPrompt`; `startMfaSetup`
+ *   straight from the nudge, then `mfaBackupCodes` and `finishMfaSetup`)
  * - Confirming an email or phone first (view "contact_verify":
  *   `submitContact`, `submitContactCode`, `resendContactCode`)
  * - A step-up or custom challenge link that signs nobody in (view
@@ -224,6 +250,15 @@ export function useScuteAuthFlow() {
   const [finishingOnOtherDevice, setFinishingOnOtherDevice] = useState(false);
   // The nudge is because the app no longer accepts the person's factors (D17).
   const [mfaFactorNotAllowed, setMfaFactorNotAllowed] = useState(false);
+  // The nudge is the app asking people with no second factor to set one up
+  // (its mfa_setup_prompt setting, MFA optional): nothing is required.
+  const [mfaSetupPrompt, setMfaSetupPrompt] = useState(false);
+  // After a factor set up from that nudge: the recovery codes to save, shown once.
+  const [mfaBackupCodes, setMfaBackupCodes] = useState<string[] | null>(null);
+  // The app's name and whether it takes backup codes (its settings).
+  const [appName, setAppName] = useState<string | null>(null);
+  const [mfaBackupCodesAllowed, setMfaBackupCodesAllowed] = useState(false);
+  const backupCodesAllowedRef = useRef(false);
   // The app's email method (email_auth_type), once known: a link or a code.
   const [emailSignIn, setEmailSignIn] = useState<"link" | "code" | null>(null);
   const setupBusyRef = useRef(false);
@@ -234,6 +269,10 @@ export function useScuteAuthFlow() {
   const [resendError, setResendError] = useState<string | null>(null);
   const [mfaResent, setMfaResent] = useState(false);
   const [mfaSwitching, setMfaSwitching] = useState(false);
+  // Microsoft Authenticator on the MFA step: offered (the sign-in answer's
+  // entra_push), and the push in flight.
+  const [mfaEntraPushOffer, setMfaEntraPushOffer] = useState<ScuteMfaEntraPushOffer | null>(null);
+  const [mfaEntraPush, setMfaEntraPush] = useState<MfaEntraPushState | null>(null);
   // What people sign in with on this app (allowed_identifiers): email, phone or both.
   const [identifierTypes, setIdentifierTypes] = useState<Array<"email" | "phone">>(["email"]);
   // "Trust this device" on the MFA step: the app's days when it lets people
@@ -334,6 +373,7 @@ export function useScuteAuthFlow() {
   const handleMfaResponse = useCallback((data: any) => {
     setMfaChallenge(data.mfaChallenge);
     setMfaAvailableMethods(data.availableMethods || []);
+    setMfaEntraPushOffer(data.entraPush ?? null);
     setMfaGracePeriod(!!data.mfaGracePeriod);
     setMfaGraceDaysRemaining(data.mfaGraceDaysRemaining);
     if (data.mfaEnrollmentRequired) startSetupFrom(data.setupToken, data.availableMethods);
@@ -343,10 +383,13 @@ export function useScuteAuthFlow() {
   // the grace period, or factors the app no longer accepts (D17).
   const applySuggestion = useCallback((suggestion: any) => {
     const notAllowed = suggestion?.mfa_factor_not_allowed === true;
+    const setupPrompt = !notAllowed && suggestion?.mfa_setup_prompt === true;
     setMfaAvailableMethods(suggestion?.available_methods || []);
-    setMfaGracePeriod(!notAllowed);
+    setMfaGracePeriod(!notAllowed && !setupPrompt);
     setMfaGraceDaysRemaining(typeof suggestion?.mfa_grace_days_remaining === "number" ? suggestion.mfa_grace_days_remaining : undefined);
     setMfaFactorNotAllowed(notAllowed);
+    setMfaSetupPrompt(setupPrompt);
+    setMfaBackupCodes(null);
   }, []);
 
   // An email or phone to confirm first (D15).
@@ -414,6 +457,8 @@ export function useScuteAuthFlow() {
     setMagicLinkId(null);
     setMfaChallenge(null);
     setMfaAvailableMethods([]);
+    setMfaEntraPushOffer(null);
+    setMfaEntraPush(null);
     setMfaGracePeriod(false);
     setMfaGraceDaysRemaining(undefined);
     setVerification(null);
@@ -422,6 +467,8 @@ export function useScuteAuthFlow() {
     setCompletedChallenge(null);
     setFinishingOnOtherDevice(false);
     setMfaFactorNotAllowed(false);
+    setMfaSetupPrompt(false);
+    setMfaBackupCodes(null);
     magicTokenRef.current = null;
     statusVerificationIdRef.current = null;
     // Signed out by the app's idle timeout (D14): say so on the email step.
@@ -496,6 +543,10 @@ export function useScuteAuthFlow() {
         const allowed = appData?.allowed_identifiers;
         const types = Array.isArray(allowed) ? allowed.filter((t): t is "email" | "phone" => t === "email" || t === "phone") : [];
         if (types.length) setIdentifierTypes(types);
+        if (typeof appData?.name === "string" && appData.name.trim()) setAppName(appData.name.trim());
+        const allowedMfa = appData?.mfa_methods_allowed;
+        backupCodesAllowedRef.current = Array.isArray(allowedMfa) && allowedMfa.includes("backup_codes");
+        setMfaBackupCodesAllowed(backupCodesAllowedRef.current);
         if (appData?.device_trust_enabled === true) {
           const days = Number(appData.device_trust_days);
           setDeviceTrustDays(Number.isFinite(days) && days > 0 ? days : 30);
@@ -562,6 +613,7 @@ export function useScuteAuthFlow() {
         if (pending?.mfa_challenge) {
           setMfaChallenge((current: any) => current ?? pending.mfa_challenge);
           setMfaAvailableMethods((current) => current.length ? current : pending.available_methods || []);
+          setMfaEntraPushOffer((current) => current ?? pending.entra_push ?? null);
         }
         setView("mfa_verify");
       }
@@ -950,8 +1002,20 @@ export function useScuteAuthFlow() {
   const skipMfaEnrollment = useCallback(() => {
     if (view !== "mfa_enroll_suggest") return;
     setMfaSetup(null);
+    setMfaBackupCodes(null);
     setView("authenticated");
   }, [view]);
+
+  /**
+   * On "mfa_enroll_suggest" with `mfaBackupCodes`: the person saved their
+   * recovery codes. Drops them from state and goes on to "authenticated".
+   */
+  const finishMfaSetup = useCallback(() => {
+    if (view !== "mfa_enroll_suggest") return;
+    setMfaSetup(null);
+    setMfaBackupCodes(null);
+    setView("authenticated");
+  }, [view, setView]);
 
   /**
    * On the nudge (view "mfa_enroll_suggest"): set a second factor up right
@@ -959,19 +1023,21 @@ export function useScuteAuthFlow() {
    * `submitMfaSetupCode` as for "mfa_enroll"; done, the flow goes on to
    * "authenticated".
    */
+  const sessionSetup = useCallback((): MfaSetupState => ({
+    setupToken: null,
+    methods: mfaAvailableMethods.filter((m): m is ScuteMfaSetupMethod => SETUP_METHODS.includes(m)),
+    method: null,
+    enrollmentId: null,
+    provisioningUri: null,
+    secret: null,
+    sentTo: null,
+  }), [mfaAvailableMethods]);
+
   const setUpMfaNow = useCallback(() => {
     if (view !== "mfa_enroll_suggest") return;
     clearError();
-    setMfaSetup({
-      setupToken: null,
-      methods: mfaAvailableMethods.filter((m): m is ScuteMfaSetupMethod => SETUP_METHODS.includes(m)),
-      method: null,
-      enrollmentId: null,
-      provisioningUri: null,
-      secret: null,
-      sentTo: null,
-    });
-  }, [view, mfaAvailableMethods, clearError]);
+    setMfaSetup(sessionSetup());
+  }, [view, sessionSetup, clearError]);
 
   const submitMfaCode = useCallback(async (code: string): Promise<boolean> => {
     if (!mfaChallenge) return false;
@@ -1016,9 +1082,104 @@ export function useScuteAuthFlow() {
     }
   }, [mfaChallenge, scuteClient, fail, clearError]);
 
+  /**
+   * Send a Microsoft Authenticator push for the MFA step (method
+   * "entra_push"): from another method, or again after one was denied,
+   * expired or failed. The flow then polls it every 2s (`mfaEntraPush`) and
+   * signs in once it's approved. Answers an error message, or null.
+   */
+  const startMfaEntraPush = useCallback(async (): Promise<string | null> => {
+    if (!mfaChallenge) return null;
+    setMfaSwitching(true);
+    setMfaResent(false);
+    clearError();
+    const sentTo = mfaEntraPushOffer?.sent_to ?? mfaChallenge.sent_to ?? null;
+    setMfaEntraPush({ token: null, status: "starting", number: null, sentTo });
+    try {
+      const { data, error: startErr } = await scuteClient.startMfaEntraPush(mfaChallenge.token);
+      if (startErr || !data?.challenge) {
+        const message = messageOf(startErr) || "We couldn't send a request to Microsoft Authenticator";
+        fail(startErr, message);
+        setMfaEntraPush({ token: null, status: "failed", number: null, sentTo });
+        return message;
+      }
+      setMfaEntraPush({ token: data.challenge.token, status: "pending", number: data.number ?? null, sentTo: data.sentTo ?? sentTo });
+      setMfaChallenge(data.challenge);
+      return null;
+    } catch (err: any) {
+      fail(err, "We couldn't send a request to Microsoft Authenticator");
+      setMfaEntraPush({ token: null, status: "failed", number: null, sentTo });
+      return messageOf(err) || "We couldn't send a request to Microsoft Authenticator";
+    } finally {
+      setMfaSwitching(false);
+    }
+  }, [mfaChallenge, mfaEntraPushOffer, scuteClient, fail, clearError]);
+
+  // Poll the MFA step's push while it waits: the number to enter, then the
+  // session (the client signs in; SIGNED_IN moves the flow on) or why not.
+  const pushToken = view === "mfa_verify" && mfaChallenge?.method === "entra_push" ? String(mfaChallenge.token) : null;
+  const pushSentTo: string | null = mfaChallenge?.sent_to ?? mfaEntraPushOffer?.sent_to ?? null;
+  const deviceTrustDaysRef = useRef<number | null>(null);
+  deviceTrustDaysRef.current = deviceTrustDays;
+  useEffect(() => {
+    if (!pushToken) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setMfaEntraPush((current) => current?.token === pushToken
+      ? current
+      : { token: pushToken, status: "pending", number: null, sentTo: pushSentTo });
+    const settle = (status: MfaEntraPushState["status"]) =>
+      setMfaEntraPush((current) => current?.token === pushToken ? { ...current, status } : current);
+    const tick = async () => {
+      timer = null;
+      if (stopped) return;
+      let result: Awaited<ReturnType<typeof scuteClient.pollMfaEntraPush>>;
+      try {
+        result = deviceTrustDaysRef.current !== null
+          ? await scuteClient.pollMfaEntraPush(pushToken, { trustDevice: trustDeviceRef.current })
+          : await scuteClient.pollMfaEntraPush(pushToken);
+      } catch {
+        // A dropped request: ask again.
+        if (!stopped) timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      if (stopped) return;
+      const { data, error: pollErr } = result;
+      if (pollErr) {
+        const code = errorCodeOf(pollErr);
+        const outcome = code ? ENTRA_PUSH_OUTCOMES[code] : undefined;
+        const httpStatus = typeof (pollErr as any)?.code === "number" ? (pollErr as any).code : null;
+        if (outcome || (httpStatus !== null && httpStatus >= 400 && httpStatus < 500)) {
+          // Over: denied, expired, failed, or the sign-in's window closed.
+          fail(pollErr, "The Microsoft Authenticator request didn't go through");
+          settle(outcome ?? "failed");
+          return;
+        }
+        timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      if (data && "status" in data && data.status === "pending") {
+        setMfaEntraPush((current) => current?.token === pushToken ? { ...current, number: data.number ?? current.number } : current);
+        timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+        return;
+      }
+      // Approved: signed in, or the sign-in's next step (its event moves the flow).
+      settle("completed");
+    };
+    timer = setTimeout(tick, ENTRA_PUSH_POLL_INTERVAL_MS);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+    // pushSentTo only seeds the state for a new push.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pushToken, scuteClient, fail]);
+
   /** Use another MFA method the user has set up (from `mfaAvailableMethods`). */
   const switchMfaMethod = useCallback(async (method: string): Promise<string | null> => {
     if (!mfaChallenge) return null;
+    if (method === "entra_push") return startMfaEntraPush();
+    setMfaEntraPush(null);
     setMfaSwitching(true);
     setMfaResent(false);
     clearError();
@@ -1037,7 +1198,7 @@ export function useScuteAuthFlow() {
     } finally {
       setMfaSwitching(false);
     }
-  }, [mfaChallenge, scuteClient, fail, clearError]);
+  }, [mfaChallenge, scuteClient, fail, clearError, startMfaEntraPush]);
 
   // A setup pass that expired or was used: the sign-in starts over.
   const setupExpired = useCallback((err: any) => {
@@ -1054,14 +1215,16 @@ export function useScuteAuthFlow() {
    * null when it started.
    */
   const startMfaSetup = useCallback(async (method: ScuteMfaSetupMethod, destination?: string): Promise<string | null> => {
-    if (!mfaSetup || setupBusyRef.current) return null;
+    // On the nudge, a factor can be started straight away (no setUpMfaNow first).
+    const setup = mfaSetup ?? (view === "mfa_enroll_suggest" ? sessionSetup() : null);
+    if (!setup || setupBusyRef.current) return null;
     setupBusyRef.current = true;
     setSubmitting(true);
     clearError();
     try {
       const secretData = destination?.trim() || undefined;
-      const { data, error: enrollError } = mfaSetup.setupToken
-        ? await scuteClient.enrollMfaWithSetupToken(mfaSetup.setupToken, method, secretData)
+      const { data, error: enrollError } = setup.setupToken
+        ? await scuteClient.enrollMfaWithSetupToken(setup.setupToken, method, secretData)
         : await scuteClient.enrollMfa({ method, ...(secretData ? { secret_data: secretData } : null) });
       if (enrollError || !data?.enrollment) {
         if (setupExpired(enrollError)) return messageOf(enrollError) || "This sign-in timed out";
@@ -1071,7 +1234,7 @@ export function useScuteAuthFlow() {
         return message;
       }
       setMfaSetup({
-        ...mfaSetup,
+        ...setup,
         method,
         enrollmentId: String(data.enrollment.id),
         provisioningUri: data.provisioning_uri ?? null,
@@ -1086,7 +1249,7 @@ export function useScuteAuthFlow() {
       setupBusyRef.current = false;
       setSubmitting(false);
     }
-  }, [mfaSetup, scuteClient, clearError, fail, setupExpired]);
+  }, [mfaSetup, view, sessionSetup, scuteClient, clearError, fail, setupExpired]);
 
   /**
    * The code of the factor being set up: verifying it finishes the sign-in
@@ -1106,6 +1269,18 @@ export function useScuteAuthFlow() {
           return false;
         }
         setMfaSetup(null);
+        // From the setup prompt, where the app takes backup codes: make the
+        // recovery codes and show them once. Without them, go on.
+        if (mfaSetupPrompt && backupCodesAllowedRef.current) {
+          try {
+            const result = await scuteClient.generateBackupCodes();
+            const codes = result?.data?.backup_codes;
+            if (Array.isArray(codes) && codes.length) {
+              setMfaBackupCodes(codes.map(String));
+              return true;
+            }
+          } catch {}
+        }
         setView("authenticated");
         return true;
       }
@@ -1127,7 +1302,7 @@ export function useScuteAuthFlow() {
     } finally {
       setupBusyRef.current = false;
     }
-  }, [mfaSetup, scuteClient, clearError, fail, setupExpired, handleStep]);
+  }, [mfaSetup, mfaSetupPrompt, scuteClient, clearError, fail, setupExpired, handleStep]);
 
   /** Back to choosing what to set up (another way). */
   const restartMfaSetup = useCallback(() => {
@@ -1346,6 +1521,13 @@ export function useScuteAuthFlow() {
     mfaResent,
     mfaSwitching,
     /**
+     * Microsoft Authenticator offered on the MFA step (method "entra_push"
+     * in `mfaAvailableMethods`): its label and the account it goes to.
+     */
+    mfaEntraPushOffer,
+    /** The MFA step's Microsoft Authenticator push (`mfaChallenge.method` "entra_push"), or null. */
+    mfaEntraPush,
+    /**
      * "Trust this device" on the MFA step: offered when the app lets people
      * trust devices; `deviceTrustDays` says for how long. `trustDevice` is
      * the box (off by default); submitMfaCode sends it.
@@ -1365,6 +1547,22 @@ export function useScuteAuthFlow() {
     mfaSetup,
     /** On "mfa_enroll_suggest": the app no longer accepts the person's second step (D17), not a grace period. */
     mfaFactorNotAllowed,
+    /**
+     * On "mfa_enroll_suggest": the app asks people without a second factor
+     * to set one up (its `mfa_setup_prompt` setting, MFA optional). Nothing
+     * is required; `skipMfaEnrollment` goes on.
+     */
+    mfaSetupPrompt,
+    /**
+     * On "mfa_enroll_suggest" after a factor was set up from the setup
+     * prompt: the recovery codes to show once (the app takes backup codes).
+     * `finishMfaSetup` drops them and goes on.
+     */
+    mfaBackupCodes,
+    /** The app takes backup codes (its mfa_methods_allowed): the setup prompt makes them after a factor. */
+    mfaBackupCodesAllowed,
+    /** The app's name from its settings, or null until loaded. */
+    appName,
     /** The email or phone to confirm first (view "contact_verify"). */
     contactVerification,
     /** The challenge link that was passed (view "challenge_completed"). */
@@ -1393,6 +1591,8 @@ export function useScuteAuthFlow() {
     submitMfaCode,
     resendMfaCode,
     switchMfaMethod,
+    /** Send a new Microsoft Authenticator push (after denied, expired or failed). */
+    retryMfaEntraPush: startMfaEntraPush,
     submitVerificationCode,
     setUpMfaNow,
     startMfaSetup,
@@ -1405,6 +1605,7 @@ export function useScuteAuthFlow() {
     resend,
     signInWithOAuth,
     skipMfaEnrollment,
+    finishMfaSetup,
     registerPasskey,
     skipPasskey,
     retry,

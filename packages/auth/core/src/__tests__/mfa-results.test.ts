@@ -74,6 +74,7 @@ const EXPECTED_MFA_RESULT = {
   availableMethods: ["totp", "email_otp"],
   setupToken: null,
   setupExpiresAt: null,
+  entraPush: null,
 };
 
 const CURRENT_USER = `${AUTH_PREFIX}/current_user`;
@@ -164,6 +165,7 @@ describe("verifyMagicLinkToken", () => {
       availableMethods: undefined,
       setupToken: null,
       setupExpiresAt: null,
+      entraPush: null,
     });
     expect(client.pendingMfaChallenge?.app_user_id).toBe("au_9");
   });
@@ -579,6 +581,7 @@ describe("MFA follow-up helpers", () => {
       mfa_grace_days_remaining: 5,
       available_methods: ["totp"],
       mfa_factor_not_allowed: false,
+      mfa_setup_prompt: false,
     });
   });
 
@@ -629,6 +632,72 @@ describe("MFA follow-up helpers", () => {
       app_user_id: "au_1",
     });
     expect(client.pendingMfaChallenge?.mfa_challenge).toEqual(next);
+  });
+
+  describe("Microsoft Authenticator as the MFA step (entra_push)", () => {
+    const OFFER = { method: "entra_push", label: "Microsoft Authenticator", sent_to: "pat@contoso.example" };
+    const PUSH = { ...CHALLENGE, token: "ch_push", method: "entra_push", sent_to: "pat@contoso.example" };
+    const START = `${AUTH_PREFIX}/challenges/ch_tok/entra_push`;
+    const POLL = `${AUTH_PREFIX}/challenges/ch_push/entra_push/poll`;
+
+    const atMfaStep = async () => {
+      const ctx = await setup();
+      server.on("PATCH", AUTHENTICATE, { body: mfaPayload({ available_methods: ["totp", "entra_push"], entra_push: OFFER }) });
+      const { data } = await ctx.client.verifyMagicLinkToken(magicLinkToken());
+      return { ...ctx, step: data };
+    };
+
+    it("the MFA step says Microsoft Authenticator is offered", async () => {
+      const { step } = await atMfaStep();
+      expect(step).toMatchObject({ availableMethods: ["totp", "entra_push"], entraPush: OFFER });
+    });
+
+    it("startMfaEntraPush replaces the step's challenge with the push", async () => {
+      const { client } = await atMfaStep();
+      server.on("POST", START, { status: 201, body: { challenge: PUSH, status: "pending", number: null, sent_to: "pat@contoso.example" } });
+
+      expect(await client.startMfaEntraPush("ch_tok")).toEqual({
+        data: { status: "pending", number: null, challenge: PUSH, sentTo: "pat@contoso.example" },
+        error: null,
+      });
+      expect(server.callsTo("POST", START)[0].body).toEqual({});
+      expect(client.pendingMfaChallenge?.mfa_challenge).toEqual(PUSH);
+    });
+
+    it("pollMfaEntraPush answers the number while pending, then signs in like verifyMfaChallenge", async () => {
+      const { client, rec } = await atMfaStep();
+      server.on("POST", POLL, { body: { status: "pending", number: "42", challenge: PUSH } });
+      expect(await client.pollMfaEntraPush("ch_push")).toEqual({
+        data: { status: "pending", number: "42", challenge: PUSH },
+        error: null,
+      });
+      expect(localStorage.getItem(KEYS.access)).toBeNull();
+
+      const pair = tokenPair();
+      server.on("POST", POLL, { body: { ...pair, device_trusted: true, challenge: { ...PUSH, status: "completed" } } });
+      expect(await client.pollMfaEntraPush("ch_push", { trustDevice: true })).toEqual({
+        data: { status: "completed", number: null, challenge: { ...PUSH, status: "completed" } },
+        error: null,
+        deviceTrusted: true,
+      });
+      expect(server.callsTo("POST", POLL).at(-1)!.body).toEqual({ trust_device: true });
+      expect(client.pendingMfaChallenge).toBeNull();
+      expect(localStorage.getItem(KEYS.access)).toBe(pair.access);
+      expect(rec.names().at(-1)).toBe(AUTH_CHANGE_EVENTS.SIGNED_IN);
+    });
+
+    it("a denied push is an error with its code, and keeps the pending step", async () => {
+      const { client } = await atMfaStep();
+      server.on("POST", POLL, {
+        status: 422,
+        body: { error: "The sign-in was denied in Microsoft Authenticator", error_code: "entra_push_denied", status: "denied" },
+      });
+      const result = await client.pollMfaEntraPush("ch_push");
+      expect(result.data).toBeNull();
+      expect((result.error as BaseHttpError).json?.error_code).toBe("entra_push_denied");
+      expect(client.pendingMfaChallenge).not.toBeNull();
+      expect(localStorage.getItem(KEYS.access)).toBeNull();
+    });
   });
 
   it("cancelChallenge on the pending sign-in challenge clears it", async () => {

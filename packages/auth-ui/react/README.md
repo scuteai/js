@@ -62,6 +62,7 @@ All prop types are exported: `ScuteSignInProps`, `ScuteSignInAppearance`, `Scute
 - **Resend** of the link or the code, once every 30 seconds.
 - **Attack protection**: when Scute wants to confirm an unusual magic link sign-in, the visitor gets a code and enters it right there; the same link then signs in.
 - **MFA**: authenticator app, email or text code (with resend), backup codes (8 characters), and switching between the methods the visitor has. When the app lets people trust devices, a "Trust this device for N days" checkbox (off until ticked) goes with the code.
+- **2FA setup prompt**: with MFA optional and "Ask users without a second factor to set one up" on, people without a second factor see "Secure your account with 2FA" after signing in (see [2FA setup prompt](#2fa-setup-prompt)).
 - **Passkey offer** after a link or a code, skipped where the browser can't make a passkey (an http page, an old browser).
 - **Clear refusals**: banned or suspended accounts, and sign-ins blocked by IP or country rules, each get their own message. Every error step has a way back.
 - **Settings that don't load** (a wrong app ID, no connection): an error step with "Try again" instead of an email field that can't work.
@@ -82,6 +83,8 @@ Everything is drawn with CSS variables on the root (`.scute-signin`), so you can
   --scute-bad: #b91c1c;         /* errors */
   --scute-accent: #4338ca;      /* primary button */
   --scute-accent-ink: #ffffff;  /* primary button text */
+  --scute-nudge: #f5a524;       /* 2FA setup prompt: glow and shield badge */
+  --scute-nudge-ink: #ffffff;   /* 2FA setup prompt: shield icon */
 }
 ```
 
@@ -117,7 +120,48 @@ function Mascot() {
 <ScuteSignIn preview={{ view: "error", errorCode: "ip_blocked" }} />
 ```
 
-`ScuteSignInPreview` is `{ view, email?, error?, errorCode?, mfaMethod?, mfaMethods?, verificationMethod?, mfaGraceDaysRemaining?, deviceTrustDays? }`; `view` is any of the flow's steps (listed under [Headless](#headless-usescuteauthflow)).
+`ScuteSignInPreview` is `{ view, email?, error?, errorCode?, mfaMethod?, mfaMethods?, mfaSetupPrompt?, appName?, verificationMethod?, mfaGraceDaysRemaining?, deviceTrustDays? }`; `view` is any of the flow's steps (listed under [Headless](#headless-usescuteauthflow)).
+
+## 2FA setup prompt
+
+A "Secure your account with 2FA" card for people who sign in without a second factor: their avatar (or initials), what a second factor does, and a button that sets up the first factor the app allows ("Set up authenticator app" when the authenticator app is allowed). An authenticator app is set up right there: QR code, the 6-digit code, then the recovery codes when the app allows backup codes. "Use another method" lists the other allowed factors; "Skip setup" goes on. The factors offered are the ones enabled on the app's Authentication page in the Scute dashboard.
+
+### In ScuteSignIn
+
+Nothing to add in code. In the Scute dashboard, on the app's Authentication page, set MFA to optional and turn on "Ask users without a second factor to set one up". After that, someone with no second factor gets the card right after signing in (the sign-in answer carries `mfa_enrollment_suggested` with `mfa_setup_prompt: true`). `onSignedIn` runs once they finish setup or skip it.
+
+The grace period nudge (MFA becoming required) and the "this app no longer accepts your second step" nudge keep their own copy.
+
+### Anywhere else: ScuteSecureAccountPrompt
+
+For a page that runs its own sign-in, or to show the card later (a settings page, after your own login). `useMfaSetupPrompt()` says whether to show it: the app asks (`setup_prompt` from `GET /v1/auth/:app_id/mfa/status`), the person has no second factor, and they haven't skipped it in this browser session.
+
+```tsx
+import { ScuteSecureAccountPrompt, useMfaSetupPrompt } from "@scute/auth-ui-react";
+
+function SecurityNudge() {
+  const prompt = useMfaSetupPrompt();
+  if (!prompt.shouldPrompt) return null;
+  return (
+    <ScuteSecureAccountPrompt
+      appearance={{ accentColor: "#0f766e", theme: "auto" }}
+      onComplete={prompt.refresh}
+      onSkip={prompt.dismiss}
+    />
+  );
+}
+```
+
+| Prop | Type | Default | |
+| --- | --- | --- | --- |
+| `onComplete` | `() => void` | none | Called after a factor is set up (and the recovery codes saved, when shown). |
+| `onSkip` | `() => void` | none | Called on "Skip setup". |
+| `skippable` | `boolean` | `true` | `false` hides "Skip setup". |
+| `appearance` | `ScuteSecureAccountPromptAppearance` | `{}` | `accentColor`, `theme`, `radius`, `fontFamily`, `className` as in ScuteSignIn; `layout` is `"inline"` (default, the card alone), `"page"` or `"fill"`. |
+| `title` | `ReactNode` | "Secure your account with 2FA" | The heading. |
+| `description` | `ReactNode` | none | A line under the heading. |
+
+It needs a signed-in person and the `AuthContextProvider`, and renders nothing while signed out. `useMfaSetupPrompt()` returns `{ shouldPrompt, loading, status, dismiss, refresh }`; `dismiss` is kept in `sessionStorage` per user (if storage is blocked, it holds until the page reloads).
 
 ## ScuteAuthGate
 

@@ -71,6 +71,8 @@ export type UseSecureAccountResult = {
   methods: SecureMethod[];
   /** True while the initial list/config load is in flight. */
   loading: boolean;
+  /** The app's name from its settings, or null until loaded. */
+  appName: string | null;
   /** True if the user is not signed in. The hook still returns the method
    * list (with `enrolled: false` for everything) so the integrator can
    * render the screen and show a "sign in to set up MFA" affordance. */
@@ -114,6 +116,9 @@ export type UseSecureAccountResult = {
   /** Submit a verification code (only valid for totp/sms/email while
    * phase=="pending_verify"). Transitions to `verified` on success. */
   submitCode: (code: string) => Promise<void>;
+
+  /** Same as `submitCode`, but resolves to true when the code was accepted. */
+  checkCode: (code: string) => Promise<boolean>;
 
   /** Abort the inline enrollment and return to idle, dropping any TOTP
    * secret and backup codes from state. Does NOT delete a
@@ -398,14 +403,14 @@ export function useSecureAccount(): UseSecureAccountResult {
     [client, authedFromContext, methods, refresh]
   );
 
-  const submitCode = useCallback(
-    async (code: string) => {
+  const checkCode = useCallback(
+    async (code: string): Promise<boolean> => {
       if (!pendingEnrollmentId) {
         setError({
           code: "verify_failed",
           message: "No enrollment in progress.",
         });
-        return;
+        return false;
       }
       setPhase("verifying");
       setError(null);
@@ -417,7 +422,7 @@ export function useSecureAccount(): UseSecureAccountResult {
         if (err) {
           setError(toError("verify_failed", err));
           setPhase("error");
-          return;
+          return false;
         }
         // Secrets are one-shot — drop them so a stale render can't expose
         // the QR after the user proved possession.
@@ -425,12 +430,21 @@ export function useSecureAccount(): UseSecureAccountResult {
         setSecret(null);
         setPhase("verified");
         await refresh();
+        return true;
       } catch (e) {
         setError(toError("verify_failed", e));
         setPhase("error");
+        return false;
       }
     },
     [client, pendingEnrollmentId, refresh]
+  );
+
+  const submitCode = useCallback(
+    async (code: string): Promise<void> => {
+      await checkCode(code);
+    },
+    [checkCode]
   );
 
   const cancelEnroll = useCallback(() => {
@@ -497,6 +511,7 @@ export function useSecureAccount(): UseSecureAccountResult {
   return {
     methods,
     loading,
+    appName: typeof appData?.name === "string" && appData.name.trim() ? appData.name.trim() : null,
     isAuthenticated: authedFromContext,
     activeMethod,
     phase,
@@ -506,6 +521,7 @@ export function useSecureAccount(): UseSecureAccountResult {
     backupCodes,
     startEnroll,
     submitCode,
+    checkCode,
     cancelEnroll,
     removeMethod,
     clearBackupCodes,

@@ -35,16 +35,24 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     isAuthenticated: false,
     isLoading: false,
     // Only the email is drawn (the "authenticated" step).
-    user: view === "authenticated" ? ({ id: "preview", email: email || PREVIEW_EMAIL } as ScuteUserData) : null,
+    user: view === "authenticated" || view === "mfa_enroll_suggest"
+      ? ({ id: "preview", email: email || PREVIEW_EMAIL } as ScuteUserData)
+      : null,
 
     mfaChallenge: view === "mfa_verify"
       ? { token: "preview", method: mfaMethod, delivery_required: mfaMethod === "email_otp" || mfaMethod === "sms_otp" }
       : null,
     mfaAvailableMethods: p.mfaMethods ?? [mfaMethod],
-    mfaGracePeriod: view === "mfa_enroll_suggest",
+    mfaGracePeriod: view === "mfa_enroll_suggest" && !p.mfaFactorNotAllowed && !p.mfaSetupPrompt,
     mfaGraceDaysRemaining: p.mfaGraceDaysRemaining,
     mfaResent: false,
     mfaSwitching: false,
+    mfaEntraPushOffer: (p.mfaMethods ?? [mfaMethod]).includes("entra_push")
+      ? { method: "entra_push", label: "Microsoft Authenticator", sent_to: email || PREVIEW_EMAIL }
+      : null,
+    mfaEntraPush: view === "mfa_verify" && mfaMethod === "entra_push"
+      ? { token: "preview", status: "pending", number: "42", sentTo: email || PREVIEW_EMAIL }
+      : null,
     deviceTrustOffered: typeof p.deviceTrustDays === "number",
     deviceTrustDays: p.deviceTrustDays ?? null,
     trustDevice: false,
@@ -72,6 +80,10 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     completedChallenge: view === "challenge_completed" ? { intent: null, intentFields: null } : null,
     finishingOnOtherDevice: false,
     mfaFactorNotAllowed: view === "mfa_enroll_suggest" && !!p.mfaFactorNotAllowed,
+    mfaSetupPrompt: view === "mfa_enroll_suggest" && !p.mfaFactorNotAllowed && !!p.mfaSetupPrompt,
+    mfaBackupCodes: null,
+    mfaBackupCodesAllowed: (p.mfaMethods ?? []).includes("backup_codes"),
+    appName: p.appName ?? null,
     emailSignIn: null,
     lastUsedMethod: p.lastUsed ?? null,
 
@@ -86,6 +98,7 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     submitMfaCode: neverAccepted,
     resendMfaCode: noFailure,
     switchMfaMethod: noFailure,
+    retryMfaEntraPush: noFailure,
     submitVerificationCode: neverAccepted,
     setUpMfaNow: nothing,
     startMfaSetup: noFailure,
@@ -98,6 +111,7 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     resend: noFailure,
     signInWithOAuth: nothing,
     skipMfaEnrollment: nothing,
+    finishMfaSetup: nothing,
     registerPasskey: sendsNothing,
     skipPasskey: sendsNothing,
     retry: nothing,
