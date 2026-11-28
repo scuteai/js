@@ -579,6 +579,7 @@ describe("MFA follow-up helpers", () => {
       mfa_grace_days_remaining: 5,
       available_methods: ["totp"],
       mfa_factor_not_allowed: false,
+      mfa_setup_prompt: false,
     });
   });
 

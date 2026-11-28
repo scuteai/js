@@ -256,6 +256,10 @@ export function createFakeClient(overrides: Record<string, unknown> = {}) {
     verifyMfaEnrollment: vi.fn(),
     removeMfaMethod: vi.fn(),
     generateBackupCodes: vi.fn(),
+    getMfaStatus: vi.fn(async () => ({
+      data: { mfa_required: false, mfa_enabled: false, available_methods: [], setup_prompt: false },
+      error: null,
+    })),
     listUserSessions: vi.fn(async () => ({ data: [], error: null })),
     revokeSession: vi.fn(),
     updateUserMeta: vi.fn(),

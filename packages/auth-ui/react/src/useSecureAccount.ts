@@ -71,6 +71,8 @@ export type UseSecureAccountResult = {
   methods: SecureMethod[];
   /** True while the initial list/config load is in flight. */
   loading: boolean;
+  /** The app's name from its settings, or null until loaded. */
+  appName: string | null;
   /** True if the user is not signed in. The hook still returns the method
    * list (with `enrolled: false` for everything) so the integrator can
    * render the screen and show a "sign in to set up MFA" affordance. */
@@ -112,8 +114,9 @@ export type UseSecureAccountResult = {
   ) => Promise<void>;
 
   /** Submit a verification code (only valid for totp/sms/email while
-   * phase=="pending_verify"). Transitions to `verified` on success. */
-  submitCode: (code: string) => Promise<void>;
+   * phase=="pending_verify"). Transitions to `verified` on success.
+   * Resolves to true when the code was accepted. */
+  submitCode: (code: string) => Promise<boolean>;
 
   /** Abort the inline enrollment and return to idle, dropping any TOTP
    * secret and backup codes from state. Does NOT delete a
@@ -405,7 +408,7 @@ export function useSecureAccount(): UseSecureAccountResult {
           code: "verify_failed",
           message: "No enrollment in progress.",
         });
-        return;
+        return false;
       }
       setPhase("verifying");
       setError(null);
@@ -417,7 +420,7 @@ export function useSecureAccount(): UseSecureAccountResult {
         if (err) {
           setError(toError("verify_failed", err));
           setPhase("error");
-          return;
+          return false;
         }
         // Secrets are one-shot — drop them so a stale render can't expose
         // the QR after the user proved possession.
@@ -425,9 +428,11 @@ export function useSecureAccount(): UseSecureAccountResult {
         setSecret(null);
         setPhase("verified");
         await refresh();
+        return true;
       } catch (e) {
         setError(toError("verify_failed", e));
         setPhase("error");
+        return false;
       }
     },
     [client, pendingEnrollmentId, refresh]
@@ -497,6 +502,7 @@ export function useSecureAccount(): UseSecureAccountResult {
   return {
     methods,
     loading,
+    appName: typeof appData?.name === "string" && appData.name.trim() ? appData.name.trim() : null,
     isAuthenticated: authedFromContext,
     activeMethod,
     phase,

@@ -105,6 +105,7 @@ import type {
   ScuteMfaSetupMethod,
   ScuteSignInStep,
   ScuteMfaEnrollmentSuggestion,
+  ScuteMfaStatus,
 } from "./lib/types/scute";
 
 const DEFAULT_PREFERENCES = {
@@ -1519,12 +1520,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       }
       headers = accessTokenHeader(tok.access);
     }
-    return this.get<{
-      mfa_required: boolean;
-      mfa_enabled: boolean;
-      available_methods: string[];
-      in_grace_period?: boolean;
-    }>(`/mfa/status${qs}`, headers);
+    return this.get<ScuteMfaStatus>(`/mfa/status${qs}`, headers);
   }
 
   /**
@@ -2941,6 +2937,7 @@ export const mfaEnrollmentSuggestionOf = (payload: unknown): ScuteMfaEnrollmentS
     mfa_grace_days_remaining: typeof answer.mfa_grace_days_remaining === "number" ? answer.mfa_grace_days_remaining : undefined,
     available_methods: Array.isArray(answer.available_methods) ? answer.available_methods : [],
     mfa_factor_not_allowed: answer.mfa_factor_not_allowed === true,
+    mfa_setup_prompt: answer.mfa_setup_prompt === true,
   };
 };
 

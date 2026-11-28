@@ -77,6 +77,14 @@ export type ScuteSignInPreview = {
   mfaFactorNotAllowed?: boolean;
   /** On "verification_required": where the code went, "email_otp" (default) or "sms_otp". */
   verificationMethod?: string;
+  /**
+   * On "mfa_enroll_suggest": the app asks people without a second factor to
+   * set one up ("Secure your account with 2FA"). `mfaMethods` are the
+   * factors it allows (default ["totp"]).
+   */
+  mfaSetupPrompt?: boolean;
+  /** The app's name, where a step says it (the setup prompt). */
+  appName?: string;
   /** On "mfa_enroll_suggest": days left before a second step is required. */
   mfaGraceDaysRemaining?: number;
   /** On "mfa_verify": show "Trust this device" for this many days (the app allows device trust). */

@@ -175,7 +175,9 @@ export type AuthFlowView =
  *   "mfa_enroll" with `mfaSetup`: `startMfaSetup`, `submitMfaSetupCode`,
  *   D18), or right after signing in when the app no longer accepts the
  *   person's second step (view "mfa_enroll_suggest" with
- *   `mfaFactorNotAllowed`: `setUpMfaNow`, D17)
+ *   `mfaFactorNotAllowed`: `setUpMfaNow`, D17), or when the app asks people
+ *   with no second factor to set one up (`mfaSetupPrompt`; `startMfaSetup`
+ *   straight from the nudge, then `mfaBackupCodes` and `finishMfaSetup`)
  * - Confirming an email or phone first (view "contact_verify":
  *   `submitContact`, `submitContactCode`, `resendContactCode`)
  * - A step-up or custom challenge link that signs nobody in (view
@@ -224,6 +226,15 @@ export function useScuteAuthFlow() {
   const [finishingOnOtherDevice, setFinishingOnOtherDevice] = useState(false);
   // The nudge is because the app no longer accepts the person's factors (D17).
   const [mfaFactorNotAllowed, setMfaFactorNotAllowed] = useState(false);
+  // The nudge is the app asking people with no second factor to set one up
+  // (its mfa_setup_prompt setting, MFA optional): nothing is required.
+  const [mfaSetupPrompt, setMfaSetupPrompt] = useState(false);
+  // After a factor set up from that nudge: the recovery codes to save, shown once.
+  const [mfaBackupCodes, setMfaBackupCodes] = useState<string[] | null>(null);
+  // The app's name and whether it takes backup codes (its settings).
+  const [appName, setAppName] = useState<string | null>(null);
+  const [mfaBackupCodesAllowed, setMfaBackupCodesAllowed] = useState(false);
+  const backupCodesAllowedRef = useRef(false);
   // The app's email method (email_auth_type), once known: a link or a code.
   const [emailSignIn, setEmailSignIn] = useState<"link" | "code" | null>(null);
   const setupBusyRef = useRef(false);
@@ -343,10 +354,13 @@ export function useScuteAuthFlow() {
   // the grace period, or factors the app no longer accepts (D17).
   const applySuggestion = useCallback((suggestion: any) => {
     const notAllowed = suggestion?.mfa_factor_not_allowed === true;
+    const setupPrompt = !notAllowed && suggestion?.mfa_setup_prompt === true;
     setMfaAvailableMethods(suggestion?.available_methods || []);
-    setMfaGracePeriod(!notAllowed);
+    setMfaGracePeriod(!notAllowed && !setupPrompt);
     setMfaGraceDaysRemaining(typeof suggestion?.mfa_grace_days_remaining === "number" ? suggestion.mfa_grace_days_remaining : undefined);
     setMfaFactorNotAllowed(notAllowed);
+    setMfaSetupPrompt(setupPrompt);
+    setMfaBackupCodes(null);
   }, []);
 
   // An email or phone to confirm first (D15).
@@ -422,6 +436,8 @@ export function useScuteAuthFlow() {
     setCompletedChallenge(null);
     setFinishingOnOtherDevice(false);
     setMfaFactorNotAllowed(false);
+    setMfaSetupPrompt(false);
+    setMfaBackupCodes(null);
     magicTokenRef.current = null;
     statusVerificationIdRef.current = null;
     // Signed out by the app's idle timeout (D14): say so on the email step.
@@ -496,6 +512,10 @@ export function useScuteAuthFlow() {
         const allowed = appData?.allowed_identifiers;
         const types = Array.isArray(allowed) ? allowed.filter((t): t is "email" | "phone" => t === "email" || t === "phone") : [];
         if (types.length) setIdentifierTypes(types);
+        if (typeof appData?.name === "string" && appData.name.trim()) setAppName(appData.name.trim());
+        const allowedMfa = appData?.mfa_methods_allowed;
+        backupCodesAllowedRef.current = Array.isArray(allowedMfa) && allowedMfa.includes("backup_codes");
+        setMfaBackupCodesAllowed(backupCodesAllowedRef.current);
         if (appData?.device_trust_enabled === true) {
           const days = Number(appData.device_trust_days);
           setDeviceTrustDays(Number.isFinite(days) && days > 0 ? days : 30);
@@ -950,8 +970,20 @@ export function useScuteAuthFlow() {
   const skipMfaEnrollment = useCallback(() => {
     if (view !== "mfa_enroll_suggest") return;
     setMfaSetup(null);
+    setMfaBackupCodes(null);
     setView("authenticated");
   }, [view]);
+
+  /**
+   * On "mfa_enroll_suggest" with `mfaBackupCodes`: the person saved their
+   * recovery codes. Drops them from state and goes on to "authenticated".
+   */
+  const finishMfaSetup = useCallback(() => {
+    if (view !== "mfa_enroll_suggest") return;
+    setMfaSetup(null);
+    setMfaBackupCodes(null);
+    setView("authenticated");
+  }, [view, setView]);
 
   /**
    * On the nudge (view "mfa_enroll_suggest"): set a second factor up right
@@ -959,19 +991,21 @@ export function useScuteAuthFlow() {
    * `submitMfaSetupCode` as for "mfa_enroll"; done, the flow goes on to
    * "authenticated".
    */
+  const sessionSetup = useCallback((): MfaSetupState => ({
+    setupToken: null,
+    methods: mfaAvailableMethods.filter((m): m is ScuteMfaSetupMethod => SETUP_METHODS.includes(m)),
+    method: null,
+    enrollmentId: null,
+    provisioningUri: null,
+    secret: null,
+    sentTo: null,
+  }), [mfaAvailableMethods]);
+
   const setUpMfaNow = useCallback(() => {
     if (view !== "mfa_enroll_suggest") return;
     clearError();
-    setMfaSetup({
-      setupToken: null,
-      methods: mfaAvailableMethods.filter((m): m is ScuteMfaSetupMethod => SETUP_METHODS.includes(m)),
-      method: null,
-      enrollmentId: null,
-      provisioningUri: null,
-      secret: null,
-      sentTo: null,
-    });
-  }, [view, mfaAvailableMethods, clearError]);
+    setMfaSetup(sessionSetup());
+  }, [view, sessionSetup, clearError]);
 
   const submitMfaCode = useCallback(async (code: string): Promise<boolean> => {
     if (!mfaChallenge) return false;
@@ -1054,14 +1088,16 @@ export function useScuteAuthFlow() {
    * null when it started.
    */
   const startMfaSetup = useCallback(async (method: ScuteMfaSetupMethod, destination?: string): Promise<string | null> => {
-    if (!mfaSetup || setupBusyRef.current) return null;
+    // On the nudge, a factor can be started straight away (no setUpMfaNow first).
+    const setup = mfaSetup ?? (view === "mfa_enroll_suggest" ? sessionSetup() : null);
+    if (!setup || setupBusyRef.current) return null;
     setupBusyRef.current = true;
     setSubmitting(true);
     clearError();
     try {
       const secretData = destination?.trim() || undefined;
-      const { data, error: enrollError } = mfaSetup.setupToken
-        ? await scuteClient.enrollMfaWithSetupToken(mfaSetup.setupToken, method, secretData)
+      const { data, error: enrollError } = setup.setupToken
+        ? await scuteClient.enrollMfaWithSetupToken(setup.setupToken, method, secretData)
         : await scuteClient.enrollMfa({ method, ...(secretData ? { secret_data: secretData } : null) });
       if (enrollError || !data?.enrollment) {
         if (setupExpired(enrollError)) return messageOf(enrollError) || "This sign-in timed out";
@@ -1071,7 +1107,7 @@ export function useScuteAuthFlow() {
         return message;
       }
       setMfaSetup({
-        ...mfaSetup,
+        ...setup,
         method,
         enrollmentId: String(data.enrollment.id),
         provisioningUri: data.provisioning_uri ?? null,
@@ -1086,7 +1122,7 @@ export function useScuteAuthFlow() {
       setupBusyRef.current = false;
       setSubmitting(false);
     }
-  }, [mfaSetup, scuteClient, clearError, fail, setupExpired]);
+  }, [mfaSetup, view, sessionSetup, scuteClient, clearError, fail, setupExpired]);
 
   /**
    * The code of the factor being set up: verifying it finishes the sign-in
@@ -1106,6 +1142,18 @@ export function useScuteAuthFlow() {
           return false;
         }
         setMfaSetup(null);
+        // From the setup prompt, where the app takes backup codes: make the
+        // recovery codes and show them once. Without them, go on.
+        if (mfaSetupPrompt && backupCodesAllowedRef.current) {
+          try {
+            const result = await scuteClient.generateBackupCodes();
+            const codes = result?.data?.backup_codes;
+            if (Array.isArray(codes) && codes.length) {
+              setMfaBackupCodes(codes.map(String));
+              return true;
+            }
+          } catch {}
+        }
         setView("authenticated");
         return true;
       }
@@ -1127,7 +1175,7 @@ export function useScuteAuthFlow() {
     } finally {
       setupBusyRef.current = false;
     }
-  }, [mfaSetup, scuteClient, clearError, fail, setupExpired, handleStep]);
+  }, [mfaSetup, mfaSetupPrompt, scuteClient, clearError, fail, setupExpired, handleStep]);
 
   /** Back to choosing what to set up (another way). */
   const restartMfaSetup = useCallback(() => {
@@ -1365,6 +1413,22 @@ export function useScuteAuthFlow() {
     mfaSetup,
     /** On "mfa_enroll_suggest": the app no longer accepts the person's second step (D17), not a grace period. */
     mfaFactorNotAllowed,
+    /**
+     * On "mfa_enroll_suggest": the app asks people without a second factor
+     * to set one up (its `mfa_setup_prompt` setting, MFA optional). Nothing
+     * is required; `skipMfaEnrollment` goes on.
+     */
+    mfaSetupPrompt,
+    /**
+     * On "mfa_enroll_suggest" after a factor was set up from the setup
+     * prompt: the recovery codes to show once (the app takes backup codes).
+     * `finishMfaSetup` drops them and goes on.
+     */
+    mfaBackupCodes,
+    /** The app takes backup codes (its mfa_methods_allowed): the setup prompt makes them after a factor. */
+    mfaBackupCodesAllowed,
+    /** The app's name from its settings, or null until loaded. */
+    appName,
     /** The email or phone to confirm first (view "contact_verify"). */
     contactVerification,
     /** The challenge link that was passed (view "challenge_completed"). */
@@ -1405,6 +1469,7 @@ export function useScuteAuthFlow() {
     resend,
     signInWithOAuth,
     skipMfaEnrollment,
+    finishMfaSetup,
     registerPasskey,
     skipPasskey,
     retry,

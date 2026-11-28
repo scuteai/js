@@ -286,6 +286,20 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="m8 12 3 3 5-6" />
     </>
   ),
+  smartphone: (
+    <>
+      <rect x="7" y="3" width="10" height="18" rx="2" />
+      <path d="M11 17.5h2" />
+    </>
+  ),
+  fingerprint: (
+    <>
+      <path d="M12 11v3c0 2.5-.8 4.7-2 6.5" />
+      <path d="M8.5 9.5A4 4 0 0 1 16 11v2c0 2-.4 3.9-1.1 5.6" />
+      <path d="M5.5 15c.3-1.2.5-2.6.5-4a6 6 0 0 1 11.3-2.8" />
+      <path d="M18.6 12.5c0 1.5-.1 3-.4 4.4" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 24 }: { name: keyof typeof ICON_PATHS | string; size?: number }) {

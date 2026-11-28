@@ -187,6 +187,7 @@ describe("D17: optional MFA whose factor the app no longer accepts", () => {
       mfa_grace_days_remaining: undefined,
       available_methods: ["totp"],
       mfa_factor_not_allowed: true,
+      mfa_setup_prompt: false,
     });
     expect(rec.names()).toEqual([AUTH_CHANGE_EVENTS.MFA_ENROLLMENT_SUGGESTED, AUTH_CHANGE_EVENTS.SIGNED_IN]);
     expect(localStorage.getItem(KEYS.access)).toBe(pair.access);

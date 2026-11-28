@@ -39,6 +39,13 @@ export type {
   UseSecureAccountResult,
 } from "./useSecureAccount";
 
+// "Secure your account with 2FA": whether to show the prompt (mfa status +
+// per-session dismissal), and the prompt as a component.
+export { useMfaSetupPrompt } from "./useMfaSetupPrompt";
+export type { UseMfaSetupPromptResult } from "./useMfaSetupPrompt";
+export { ScuteSecureAccountPrompt } from "./ScuteSecureAccountPrompt";
+export type { ScuteSecureAccountPromptProps, ScuteSecureAccountPromptAppearance } from "./ScuteSecureAccountPrompt";
+
 // Embeddable admin screens (element token): user roles, access requests, decision log
 export { useElementUserRoles, useElementAccessRequests, useElementDecisionLog } from "./useAuthzElements";
 export type {

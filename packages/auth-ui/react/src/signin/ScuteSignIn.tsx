@@ -24,6 +24,7 @@ import {
 import { FIELD_METHODS } from "./lastUsed";
 import { previewFlow, previewOf } from "./preview";
 import { SIGN_IN_CSS } from "./styles";
+import { BackupCodesPanel, SetupPromptCard, firstPromptMethod } from "./SetupPrompt";
 import { themeVars } from "./theme";
 import type { ScuteSignInMood, ScuteSignInProps } from "./types";
 
@@ -154,6 +155,8 @@ export function SignInView({
       : MOODS[view] ?? "idle";
   const step: StepInfo = { view, mood, errorCount };
   const focusShown = useRef(false);
+  // The setup prompt draws the person's avatar instead of the step icon.
+  const promptCard = view === "mfa_enroll_suggest" && !!auth.mfaSetupPrompt && !auth.mfaSetup;
   // Set once an email was sent, so "Use a different email" starts empty.
   const defaultEmailUsed = useRef(false);
 
@@ -176,7 +179,7 @@ export function SignInView({
                 {typeof logo === "string" ? <img src={logo} alt="" /> : logo}
               </div>
             )}
-            {illustration !== false && (
+            {illustration !== false && !(promptCard && illustration === undefined) && (
               <div className="scute-signin__illustration" aria-hidden={illustration === undefined || undefined}>
                 {illustration ?? (
                   <span className="scute-signin__icon" data-mood={mood}>
@@ -284,52 +287,7 @@ function Step({ auth, copy, methods, showLastUsed, ...email }: { auth: ScuteAuth
         </>
       );
     case "mfa_enroll_suggest":
-      // Setting one up right here with the new session (D17).
-      if (auth.mfaSetup && !auth.mfaSetup.setupToken) {
-        return auth.mfaSetup.method && auth.mfaSetup.enrollmentId
-          ? <MfaSetupCode auth={auth} setup={auth.mfaSetup} />
-          : <MfaSetupChoose auth={auth} setup={auth.mfaSetup} />;
-      }
-      if (auth.mfaFactorNotAllowed) {
-        const canSetUp = auth.mfaAvailableMethods.some((m) => m === "totp" || m === "sms" || m === "email");
-        return (
-          <>
-            <Title>Set up another second step</Title>
-            <Lead>You&apos;re signed in. This app no longer accepts your second step. Set up another one.</Lead>
-            {canSetUp && (
-              <Button variant="primary" autoFocus={!preview} onClick={auth.setUpMfaNow} className="scute-signin__mt-28">
-                Set one up
-              </Button>
-            )}
-            <Button variant={canSetUp ? undefined : "primary"} autoFocus={!preview && !canSetUp} onClick={auth.skipMfaEnrollment}
-                    className={canSetUp ? "scute-signin__mt-12" : "scute-signin__mt-28"}>
-              Continue
-            </Button>
-          </>
-        );
-      }
-      const graceCanSetUp = (auth.mfaAvailableMethods ?? []).some((m) => m === "totp" || m === "sms" || m === "email");
-      return (
-        <>
-          <Title>Set up two-step verification</Title>
-          <Lead>
-            You&apos;re signed in. Your account will soon need a second step to sign in
-            {typeof auth.mfaGraceDaysRemaining === "number"
-              ? ` (in ${auth.mfaGraceDaysRemaining} day${auth.mfaGraceDaysRemaining === 1 ? "" : "s"})`
-              : ""}
-            . {graceCanSetUp ? "Set one up now, or later in your account settings." : "Set one up in your account settings."}
-          </Lead>
-          {graceCanSetUp && (
-            <Button variant="primary" autoFocus={!preview} onClick={auth.setUpMfaNow} className="scute-signin__mt-28">
-              Set one up now
-            </Button>
-          )}
-          <Button variant={graceCanSetUp ? undefined : "primary"} autoFocus={!preview && !graceCanSetUp} onClick={auth.skipMfaEnrollment}
-                  className={graceCanSetUp ? "scute-signin__mt-12" : "scute-signin__mt-28"}>
-            {graceCanSetUp ? "Not now" : "Continue"}
-          </Button>
-        </>
-      );
+      return <SuggestStep auth={auth} />;
     case "error":
       return <FailureStep auth={auth} failure={failureFor(auth.error, auth.errorCode)} />;
     case "authenticated":
@@ -347,6 +305,96 @@ function Step({ auth, copy, methods, showLastUsed, ...email }: { auth: ScuteAuth
 }
 
 // ── Steps ──
+
+// "mfa_enroll_suggest": the recovery codes after a factor was set up, a
+// factor being set up with the new session, or the nudge itself: the setup
+// prompt (the app asks people with no second factor), a factor the app no
+// longer accepts (D17), or the grace period.
+function SuggestStep({ auth }: { auth: ScuteAuthFlow }) {
+  const preview = useInPreview();
+  // From the setup prompt: a text or email code needs the address first.
+  const [pick, setPick] = useState<"sms" | "email" | null>(null);
+  if (auth.mfaBackupCodes) {
+    return <BackupCodesPanel codes={auth.mfaBackupCodes} onDone={auth.finishMfaSetup} />;
+  }
+  // Setting one up right here with the new session (D17).
+  if (auth.mfaSetup && !auth.mfaSetup.setupToken) {
+    return auth.mfaSetup.method && auth.mfaSetup.enrollmentId
+      ? <MfaSetupCode auth={auth} setup={auth.mfaSetup} />
+      : <MfaSetupChoose auth={auth} setup={auth.mfaSetup} initialPick={pick} />;
+  }
+  if (auth.mfaSetupPrompt) {
+    const method = firstPromptMethod(auth.mfaAvailableMethods);
+    const settable = auth.mfaAvailableMethods.filter((m) => m === "totp" || m === "sms" || m === "email");
+    const start = () => {
+      if (method === "totp") {
+        void auth.startMfaSetup("totp");
+      } else if (method) {
+        setPick(method);
+        auth.setUpMfaNow();
+      }
+    };
+    const chooseAnother = () => {
+      setPick(null);
+      auth.setUpMfaNow();
+    };
+    return (
+      <SetupPromptCard
+        person={auth.user}
+        appName={auth.appName}
+        method={method}
+        backupCodes={auth.mfaBackupCodesAllowed}
+        busy={auth.submitting}
+        error={errorText(auth.error, auth.errorCode)}
+        focus={!preview}
+        skippable
+        onPrimary={start}
+        onOtherMethods={settable.length > 1 ? chooseAnother : undefined}
+        onSkip={auth.skipMfaEnrollment}
+      />
+    );
+  }
+  if (auth.mfaFactorNotAllowed) {
+    const canSetUp = auth.mfaAvailableMethods.some((m) => m === "totp" || m === "sms" || m === "email");
+    return (
+      <>
+        <Title>Set up another second step</Title>
+        <Lead>You&apos;re signed in. This app no longer accepts your second step. Set up another one.</Lead>
+        {canSetUp && (
+          <Button variant="primary" autoFocus={!preview} onClick={auth.setUpMfaNow} className="scute-signin__mt-28">
+            Set one up
+          </Button>
+        )}
+        <Button variant={canSetUp ? undefined : "primary"} autoFocus={!preview && !canSetUp} onClick={auth.skipMfaEnrollment}
+                className={canSetUp ? "scute-signin__mt-12" : "scute-signin__mt-28"}>
+          Continue
+        </Button>
+      </>
+    );
+  }
+  const graceCanSetUp = (auth.mfaAvailableMethods ?? []).some((m) => m === "totp" || m === "sms" || m === "email");
+  return (
+    <>
+      <Title>Set up two-step verification</Title>
+      <Lead>
+        You&apos;re signed in. Your account will soon need a second step to sign in
+        {typeof auth.mfaGraceDaysRemaining === "number"
+          ? ` (in ${auth.mfaGraceDaysRemaining} day${auth.mfaGraceDaysRemaining === 1 ? "" : "s"})`
+          : ""}
+        . {graceCanSetUp ? "Set one up now, or later in your account settings." : "Set one up in your account settings."}
+      </Lead>
+      {graceCanSetUp && (
+        <Button variant="primary" autoFocus={!preview} onClick={auth.setUpMfaNow} className="scute-signin__mt-28">
+          Set one up now
+        </Button>
+      )}
+      <Button variant={graceCanSetUp ? undefined : "primary"} autoFocus={!preview && !graceCanSetUp} onClick={auth.skipMfaEnrollment}
+              className={graceCanSetUp ? "scute-signin__mt-12" : "scute-signin__mt-28"}>
+        {graceCanSetUp ? "Not now" : "Continue"}
+      </Button>
+    </>
+  );
+}
 
 // The first step's field, for what the app takes: email, a phone number, or either.
 const FIELDS = {
@@ -531,7 +579,8 @@ const wrongCode = (auth: ScuteAuthFlow, fallback: string) =>
 // The code boxes, their Verify button and the wrong-code state, for every
 // code a sign-in asks for. Sends itself once the last box is filled. A
 // preview with an error starts on the wrong-code state.
-function useCode(length: number, submit: (code: string) => Promise<boolean>, error: string | null) {
+/** @internal */
+export function useCode(length: number, submit: (code: string) => Promise<boolean>, error: string | null) {
   const preview = useInPreview();
   const [code, setCode] = useState(() => blank(length));
   const [busy, setBusy] = useState(false);
@@ -584,7 +633,8 @@ function useCode(length: number, submit: (code: string) => Promise<boolean>, err
   return { code, busy, wrong, focusKey, onChange, onSubmit, reset, full: code.every((c) => c !== "") };
 }
 
-function VerifyButton({ busy, full }: { busy: boolean; full: boolean }) {
+/** @internal */
+export function VerifyButton({ busy, full }: { busy: boolean; full: boolean }) {
   return (
     <Button type="submit" variant="primary" busy={busy} disabled={!busy && !full} className="scute-signin__mt-24">
       {busy ? "Checking" : "Verify"}
@@ -777,10 +827,10 @@ function MfaSetupStep({ auth }: { auth: ScuteAuthFlow }) {
 
 type MfaSetup = NonNullable<ScuteAuthFlow["mfaSetup"]>;
 
-function MfaSetupChoose({ auth, setup }: { auth: ScuteAuthFlow; setup: MfaSetup }) {
+function MfaSetupChoose({ auth, setup, initialPick = null }: { auth: ScuteAuthFlow; setup: MfaSetup; initialPick?: "sms" | "email" | null }) {
   const preview = useInPreview();
   // A text or email code needs the address first.
-  const [picked, setPicked] = useState<"sms" | "email" | null>(null);
+  const [picked, setPicked] = useState<"sms" | "email" | null>(initialPick);
   const error = errorText(auth.error, auth.errorCode);
   const busy = auth.submitting;
 

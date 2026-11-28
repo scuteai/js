@@ -59,6 +59,17 @@ export type ScuteAppData = {
   device_trust_enabled?: boolean;
   /** How long a trusted device skips the new-device check, in days. */
   device_trust_days?: number;
+  /** "required", "optional" or "disabled". */
+  mfa_policy?: "required" | "optional" | "disabled";
+  /** The second factors the app accepts ("totp", "sms", "email", "backup_codes"), as set on its Authentication page. */
+  mfa_methods_allowed?: string[];
+  /**
+   * With `mfa_policy` "optional": ask people without a second factor to
+   * set one up right after they sign in ("Ask users without a second
+   * factor to set one up"). The sign-in answer then carries
+   * `mfa_enrollment_suggested` with `mfa_setup_prompt: true`.
+   */
+  mfa_setup_prompt?: boolean;
   base_url: string;
 };
 
@@ -347,15 +358,33 @@ export type ScuteChallengeLinkCompletedResponse = {
 /**
  * The "set up a second step" nudge a sign-in brings with its session
  * (MFA_ENROLLMENT_SUGGESTED, `pendingMfaEnrollmentSuggestion`): the grace
- * period before MFA is required (`mfa_grace_days_remaining`), or optional
+ * period before MFA is required (`mfa_grace_days_remaining`), optional
  * MFA where the app no longer accepts the person's factors
- * (`mfa_factor_not_allowed`, D17; no days then). `available_methods` is
- * what may be set up.
+ * (`mfa_factor_not_allowed`, D17; no days then), or optional MFA where the
+ * app asks people with no second factor to set one up (`mfa_setup_prompt`,
+ * the app's `mfa_setup_prompt` setting). `available_methods` is what may
+ * be set up.
  */
 export type ScuteMfaEnrollmentSuggestion = {
   mfa_grace_days_remaining?: number;
   available_methods: string[];
   mfa_factor_not_allowed: boolean;
+  /** The app asks people without a second factor to set one up; nothing is required. */
+  mfa_setup_prompt: boolean;
+};
+
+/** GET /mfa/status: whether the person has a second factor, and what the app asks of them. */
+export type ScuteMfaStatus = {
+  mfa_required: boolean;
+  mfa_enabled: boolean;
+  available_methods: string[];
+  in_grace_period?: boolean;
+  /**
+   * The app asks people without a second factor to set one up
+   * (`mfa_setup_prompt` on, MFA optional). Show a nudge when this is true
+   * and `mfa_enabled` is false.
+   */
+  setup_prompt?: boolean;
 };
 
 /** A second factor a sign-in's setup-only pass can set up. */
