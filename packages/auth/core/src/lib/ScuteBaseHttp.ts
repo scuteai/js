@@ -105,17 +105,10 @@ export abstract class ScuteBaseHttp {
 
   protected async get<T>(url: string, headers?: HeadersInit): BaseResponse<T> {
     try {
-      const response = await this.wretcher
-        .url(url)
-        .headers(headers as any)
-        .get()
-        .res(jsonOrNull<T>);
-
+      const response = await this._request(url, headers).get().res(jsonOrNull<T>);
       return { data: response, error: null };
     } catch (e) {
-      const error = this._getErrorObject(e as WretchError);
-      this._reportError(error, undefined, url, "http");
-      return { data: null, error };
+      return this._httpFailure(e, url);
     }
   }
 
@@ -125,16 +118,10 @@ export abstract class ScuteBaseHttp {
     headers?: HeadersInit
   ): BaseResponse<T> {
     try {
-      const response = await this.wretcher
-        .url(url)
-        .headers(headers as any)
-        .post(data)
-        .res(jsonOrNull<T>);
+      const response = await this._request(url, headers).post(data).res(jsonOrNull<T>);
       return { data: response, error: null };
     } catch (e) {
-      const error = this._getErrorObject(e as WretchError);
-      this._reportError(error, undefined, url, "http");
-      return { data: null, error };
+      return this._httpFailure(e, url);
     }
   }
 
@@ -144,16 +131,10 @@ export abstract class ScuteBaseHttp {
     headers?: HeadersInit
   ): BaseResponse<T> {
     try {
-      const response = await this.wretcher
-        .url(url)
-        .headers(headers as any)
-        .put(data)
-        .res(jsonOrNull<T>);
+      const response = await this._request(url, headers).put(data).res(jsonOrNull<T>);
       return { data: response, error: null };
     } catch (e) {
-      const error = this._getErrorObject(e as WretchError);
-      this._reportError(error, undefined, url, "http");
-      return { data: null, error };
+      return this._httpFailure(e, url);
     }
   }
 
@@ -163,16 +144,10 @@ export abstract class ScuteBaseHttp {
     headers?: HeadersInit
   ): BaseResponse<T> {
     try {
-      const response = await this.wretcher
-        .url(url)
-        .headers(headers as any)
-        .patch(data)
-        .res(jsonOrNull<T>);
+      const response = await this._request(url, headers).patch(data).res(jsonOrNull<T>);
       return { data: response, error: null };
     } catch (e) {
-      const error = this._getErrorObject(e as WretchError);
-      this._reportError(error, undefined, url, "http");
-      return { data: null, error };
+      return this._httpFailure(e, url);
     }
   }
 
@@ -180,17 +155,23 @@ export abstract class ScuteBaseHttp {
     try {
       // `.res()` waits for the response and rejects on an error status, so
       // failures are mapped like the other verbs. The body is not parsed.
-      await this.wretcher
-        .url(url)
-        .headers(headers as any)
-        .delete()
-        .res();
+      await this._request(url, headers).delete().res();
       return { data: null, error: null };
     } catch (e) {
-      const error = this._getErrorObject(e as WretchError);
-      this._reportError(error, undefined, url, "http");
-      return { data: null, error };
+      return this._httpFailure(e, url);
     }
+  }
+
+  /** One call's request: `url` on this client's wretcher, with the call's headers. */
+  private _request(url: string, headers?: HeadersInit) {
+    return this.wretcher.url(url).headers(headers as any);
+  }
+
+  /** A failed call: the error mapped from the response, reported, as the result. */
+  private _httpFailure(e: unknown, url: string) {
+    const error = this._getErrorObject(e as WretchError);
+    this._reportError(error, undefined, url, "http");
+    return { data: null, error };
   }
 
   protected async _reportError(
