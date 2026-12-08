@@ -5,7 +5,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { AUTH_CHANGE_EVENTS, useScuteClient, useAuth } from "@scute/react-hooks";
 import { scrubAuthTokensFromUrl } from "@scute/js-core";
 import type { ScuteChallengeResponse, ScuteMfaEntraPushOffer, ScuteSignInVerification } from "@scute/js-core";
-import type { ScuteMfaSetupMethod } from "@scute/js-core";
+import type { ScuteMfaSetupMethod, ScuteSignInConsentPurpose } from "@scute/js-core";
 
 // Magic link status polling: one request at a time, every 2s, for at most 10
 // minutes. The API does not return the link's expiry, so this is a fixed cap.
@@ -93,6 +93,32 @@ export type ContactVerificationState = {
   sentTo: string | null;
 };
 
+/**
+ * The app's terms to accept before the sign-in goes on (view
+ * "terms_accept"): the links, the version, and the optional purposes with
+ * what the person answered last. `acceptTerms` finishes it.
+ */
+export type TermsAcceptanceState = {
+  setupToken: string;
+  termsUrl: string | null;
+  privacyUrl: string | null;
+  legalVersion: string | null;
+  purposes: ScuteSignInConsentPurpose[];
+};
+
+/**
+ * The app's own legal settings (its `terms_url`, `privacy_url` and
+ * `terms_acceptance_required`), once loaded.
+ */
+export type AppLegalSettings = {
+  termsUrl: string | null;
+  privacyUrl: string | null;
+  acceptanceRequired: boolean;
+};
+
+const httpUrlOrNull = (value: unknown): string | null =>
+  typeof value === "string" && /^https?:\/\//i.test(value.trim()) ? value.trim() : null;
+
 /** A challenge link opened here that signs nobody in (view "challenge_completed", D16). */
 export type CompletedChallenge = {
   intent: string | null;
@@ -166,6 +192,7 @@ export type AuthFlowView =
   | "mfa_enroll"
   | "mfa_enroll_suggest"
   | "contact_verify"
+  | "terms_accept"
   | "challenge_completed"
   | "error"
   | "authenticated";
@@ -204,6 +231,8 @@ export type AuthFlowView =
  *   straight from the nudge, then `mfaBackupCodes` and `finishMfaSetup`)
  * - Confirming an email or phone first (view "contact_verify":
  *   `submitContact`, `submitContactCode`, `resendContactCode`)
+ * - Accepting the app's terms first (view "terms_accept" with
+ *   `termsAcceptance`: `acceptTerms`), before the contact and MFA steps
  * - A step-up or custom challenge link that signs nobody in (view
  *   "challenge_completed")
  * - A magic link opened on another device that is still finishing its own
@@ -246,6 +275,9 @@ export function useScuteAuthFlow() {
   const [verification, setVerification] = useState<ScuteSignInVerification | null>(null);
   const [mfaSetup, setMfaSetup] = useState<MfaSetupState | null>(null);
   const [contactVerification, setContactVerification] = useState<ContactVerificationState | null>(null);
+  const [termsAcceptance, setTermsAcceptance] = useState<TermsAcceptanceState | null>(null);
+  const [appLegal, setAppLegal] = useState<AppLegalSettings | null>(null);
+  const appLegalRef = useRef<AppLegalSettings | null>(null);
   const [completedChallenge, setCompletedChallenge] = useState<CompletedChallenge | null>(null);
   const [finishingOnOtherDevice, setFinishingOnOtherDevice] = useState(false);
   // The nudge is because the app no longer accepts the person's factors (D17).
@@ -403,9 +435,35 @@ export function useScuteAuthFlow() {
     setView("contact_verify");
   }, []);
 
-  // Any step a sign-in answer asks for: MFA (or a factor to set up), or a
-  // contact to confirm. True when it was one.
+  // The app's terms to accept first. The step's links come from the app's
+  // settings on the server; the app data loaded here fills any gap.
+  const handleTermsStep = useCallback((data: any) => {
+    const setupToken = data.setupToken ?? data.setup_token;
+    if (typeof setupToken !== "string" || !setupToken) {
+      setTermsAcceptance(null);
+      setView("terms_accept");
+      return;
+    }
+    const legal = data.legal ?? {};
+    const app = appLegalRef.current;
+    const purposes = data.purposes ?? legal.purposes;
+    setTermsAcceptance({
+      setupToken,
+      termsUrl: httpUrlOrNull(data.termsUrl ?? legal.terms_url) ?? app?.termsUrl ?? null,
+      privacyUrl: httpUrlOrNull(data.privacyUrl ?? legal.privacy_url) ?? app?.privacyUrl ?? null,
+      legalVersion: data.legalVersion ?? legal.version ?? null,
+      purposes: Array.isArray(purposes) ? purposes.filter((p: any) => p && typeof p.key === "string") : [],
+    });
+    setView("terms_accept");
+  }, [setView]);
+
+  // Any step a sign-in answer asks for: the terms to accept, MFA (or a
+  // factor to set up), or a contact to confirm. True when it was one.
   const handleStep = useCallback((data: any): boolean => {
+    if (data && data.termsAcceptanceRequired) {
+      handleTermsStep(data);
+      return true;
+    }
     if (data && data.contactVerificationRequired) {
       handleContactStep(data);
       return true;
@@ -416,7 +474,7 @@ export function useScuteAuthFlow() {
       return true;
     }
     return false;
-  }, [handleContactStep, handleMfaResponse]);
+  }, [handleTermsStep, handleContactStep, handleMfaResponse]);
 
   // Show the passkey offer with the user already signed in. The payload is
   // exchanged right away because server-side sign-in (the Next.js handler)
@@ -464,6 +522,7 @@ export function useScuteAuthFlow() {
     setVerification(null);
     setMfaSetup(null);
     setContactVerification(null);
+    setTermsAcceptance(null);
     setCompletedChallenge(null);
     setFinishingOnOtherDevice(false);
     setMfaFactorNotAllowed(false);
@@ -551,6 +610,15 @@ export function useScuteAuthFlow() {
           const days = Number(appData.device_trust_days);
           setDeviceTrustDays(Number.isFinite(days) && days > 0 ? days : 30);
         }
+        if (appData) {
+          const legal: AppLegalSettings = {
+            termsUrl: httpUrlOrNull(appData.terms_url),
+            privacyUrl: httpUrlOrNull(appData.privacy_url),
+            acceptanceRequired: appData.terms_acceptance_required === true,
+          };
+          appLegalRef.current = legal;
+          setAppLegal(legal);
+        }
       } catch {}
 
       const magicToken = scuteClient.getMagicLinkToken();
@@ -623,6 +691,14 @@ export function useScuteAuthFlow() {
         if (pending?.setup_token) startSetupFrom(pending.setup_token, pending.available_methods);
         setView("mfa_enroll");
       }
+      if (event === AUTH_CHANGE_EVENTS.TERMS_ACCEPTANCE_REQUIRED) {
+        const pending = scuteClient.pendingTermsAcceptance;
+        if (pending) {
+          handleTermsStep(pending);
+        } else {
+          setView("terms_accept");
+        }
+      }
       if (event === AUTH_CHANGE_EVENTS.CONTACT_VERIFICATION_REQUIRED) {
         const pending = scuteClient.pendingContactVerification;
         if (pending) {
@@ -643,7 +719,7 @@ export function useScuteAuthFlow() {
       }
     });
     return () => unsubscribe();
-  }, [scuteClient, setView, resetAfterSignOut, startSetupFrom, handleContactStep, applySuggestion]);
+  }, [scuteClient, setView, resetAfterSignOut, startSetupFrom, handleContactStep, handleTermsStep, applySuggestion]);
 
   // ── 3. Process magic link from URL ──
   useEffect(() => {
@@ -1393,6 +1469,44 @@ export function useScuteAuthFlow() {
     setContactVerification((current) => current?.setupToken ? { ...current, challenge: null, sentTo: null } : current);
   }, [clearError]);
 
+  /**
+   * Accept the app's terms (view "terms_accept"), with the optional
+   * purposes by key (`{ marketing_email: true }`): signs in (SIGNED_IN), or
+   * moves on to the next step (a contact to confirm, MFA, a factor to set
+   * up). Resolves to the error message, or null when it was accepted.
+   */
+  const acceptTerms = useCallback(async (purposes: Record<string, boolean> = {}): Promise<string | null> => {
+    const terms = termsAcceptance;
+    if (!terms?.setupToken || setupBusyRef.current) return null;
+    setupBusyRef.current = true;
+    setSubmitting(true);
+    clearError();
+    try {
+      // Only the purposes this step offered.
+      const offered = new Set(terms.purposes.map((p) => p.key));
+      const answers = Object.fromEntries(Object.entries(purposes).filter(([key]) => offered.has(key)).map(([key, value]) => [key, !!value]));
+      const { data, error: acceptError } = await scuteClient.acceptTerms({
+        setupToken: terms.setupToken,
+        ...(Object.keys(answers).length ? { purposes: answers } : null),
+      });
+      if (acceptError) {
+        if (setupExpired(acceptError)) return messageOf(acceptError) || "This sign-in timed out";
+        const message = messageOf(acceptError) || "We couldn't continue";
+        fail(acceptError, message);
+        return message;
+      }
+      setTermsAcceptance(null);
+      handleStep(data);
+      return null;
+    } catch (err: any) {
+      fail(err, "We couldn't continue");
+      return messageOf(err) || "We couldn't continue";
+    } finally {
+      setupBusyRef.current = false;
+      setSubmitting(false);
+    }
+  }, [termsAcceptance, scuteClient, clearError, fail, setupExpired, handleStep]);
+
   /** Sign in with an OAuth provider the app has set up, like "google". Leaves the page. */
   const signInWithOAuth = useCallback((provider: string) => {
     markLastUsedMethod(provider);
@@ -1467,6 +1581,7 @@ export function useScuteAuthFlow() {
     setVerification(null);
     setMfaSetup(null);
     setContactVerification(null);
+    setTermsAcceptance(null);
     setCompletedChallenge(null);
     setFinishingOnOtherDevice(false);
     setMfaFactorNotAllowed(false);
@@ -1565,6 +1680,10 @@ export function useScuteAuthFlow() {
     appName,
     /** The email or phone to confirm first (view "contact_verify"). */
     contactVerification,
+    /** The app's terms to accept first (view "terms_accept"). */
+    termsAcceptance,
+    /** The app's own terms and privacy links and whether it requires acceptance, once its settings load. */
+    appLegal,
     /** The challenge link that was passed (view "challenge_completed"). */
     completedChallenge,
     /** The magic link was opened on another device that is finishing its own steps; still waiting. */
@@ -1602,6 +1721,7 @@ export function useScuteAuthFlow() {
     submitContactCode,
     resendContactCode,
     changeContact,
+    acceptTerms,
     resend,
     signInWithOAuth,
     skipMfaEnrollment,

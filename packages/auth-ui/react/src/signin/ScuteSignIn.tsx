@@ -99,6 +99,7 @@ const MOODS: Record<string, ScuteSignInMood> = {
   mfa_enroll: "locked",
   mfa_enroll_suggest: "success",
   contact_verify: "locked",
+  terms_accept: "idle",
   challenge_completed: "success",
   error: "error",
   authenticated: "success",
@@ -118,6 +119,7 @@ const ICONS: Record<string, string> = {
   mfa_enroll: "lock",
   mfa_enroll_suggest: "shield",
   contact_verify: "mail",
+  terms_accept: "shield",
   challenge_completed: "check",
   error: "alert",
   authenticated: "check",
@@ -193,12 +195,25 @@ export function SignInView({
                 <Step auth={auth} copy={copy} methods={methods} showLastUsed={showLastUsed} defaultEmail={defaultEmail} defaultEmailUsed={defaultEmailUsed} />
               </div>
             </main>
-            <Legal {...legal} />
+            {/* The terms step shows its own links and checkbox. */}
+            {view !== "terms_accept" && <Legal {...legalLinks(legal, auth.appLegal)} />}
           </FocusContext.Provider>
         </PreviewContext.Provider>
       </StepContext.Provider>
     </div>
   );
+}
+
+// The `legal` prop's links, or the app's own (its Scute settings) when the
+// app requires its terms to be accepted and has a link set.
+function legalLinks(
+  legal: NonNullable<ScuteSignInProps["legal"]>,
+  app: ScuteAuthFlow["appLegal"] | undefined
+): { termsUrl?: string; privacyUrl?: string } {
+  if (app?.acceptanceRequired && (app.termsUrl || app.privacyUrl)) {
+    return { termsUrl: app.termsUrl ?? undefined, privacyUrl: app.privacyUrl ?? undefined };
+  }
+  return { termsUrl: legal.termsUrl, privacyUrl: legal.privacyUrl };
 }
 
 function Legal({ termsUrl, privacyUrl }: { termsUrl?: string; privacyUrl?: string }) {
@@ -279,6 +294,8 @@ function Step({ auth, copy, methods, showLastUsed, ...email }: { auth: ScuteAuth
       return <MfaSetupStep auth={auth} />;
     case "contact_verify":
       return <ContactStep auth={auth} />;
+    case "terms_accept":
+      return <TermsStep auth={auth} copy={copy?.terms ?? {}} />;
     case "challenge_completed":
       return (
         <>
@@ -1108,6 +1125,119 @@ function ContactCode({ auth, contact }: { auth: ScuteAuthFlow; contact: Contact 
           {phone ? "Change the number" : "Change the email"}
         </TextButton>
       )}
+      <Different auth={auth} />
+    </form>
+  );
+}
+
+// ── Accepting the app's terms while signing in ──
+
+function TermsStep({ auth, copy }: { auth: ScuteAuthFlow; copy: NonNullable<NonNullable<ScuteSignInProps["copy"]>["terms"]> }) {
+  const terms = auth.termsAcceptance;
+  if (!terms) {
+    return (
+      <FailureStep
+        auth={auth}
+        failure={{ title: "We couldn't continue", message: "This app asks you to accept its terms, and they didn't load. Start again." }}
+      />
+    );
+  }
+  return <TermsForm auth={auth} copy={copy} terms={terms} />;
+}
+
+type Terms = NonNullable<ScuteAuthFlow["termsAcceptance"]>;
+
+function TermsForm({ auth, copy, terms }: {
+  auth: ScuteAuthFlow; copy: NonNullable<NonNullable<ScuteSignInProps["copy"]>["terms"]>; terms: Terms;
+}) {
+  const preview = useInPreview();
+  const [agreed, setAgreed] = useState(false);
+  // Each purpose starts as the person last answered it (never answered: unchecked).
+  const [answers, setAnswers] = useState<Record<string, boolean>>(
+    () => Object.fromEntries(terms.purposes.map((p) => [p.key, p.granted === true]))
+  );
+  const busy = auth.submitting;
+  const error = errorText(auth.error, auth.errorCode);
+  const termsUrl = terms.termsUrl;
+  const privacyUrl = terms.privacyUrl;
+  const names = [termsUrl && "Terms of Service", privacyUrl && "Privacy Policy"].filter(Boolean).join(" and ") || "terms";
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (busy || !agreed) return;
+    auth.acceptTerms(answers);
+  };
+  const link = (href: string, text: string) => (
+    <a className="scute-signin__link" href={href} target="_blank" rel="noreferrer">{text}</a>
+  );
+  return (
+    <form onSubmit={submit} noValidate>
+      <Title focus={false}>{copy.title ?? "Review our terms"}</Title>
+      <Lead>
+        {copy.subtitle ?? (
+          <>
+            To continue, read and accept the{" "}
+            {termsUrl && link(termsUrl, "Terms of Service")}
+            {termsUrl && privacyUrl && " and "}
+            {privacyUrl && link(privacyUrl, "Privacy Policy")}
+            {!termsUrl && !privacyUrl && "terms"}.
+          </>
+        )}
+      </Lead>
+      {copy.subtitle && (termsUrl || privacyUrl) && (
+        <p className="scute-signin__status">
+          {termsUrl && link(termsUrl, "Terms of Service")}
+          {termsUrl && privacyUrl && " · "}
+          {privacyUrl && link(privacyUrl, "Privacy Policy")}
+        </p>
+      )}
+      <div className="scute-signin__consent">
+        <label className="scute-signin__check">
+          <input
+            type="checkbox"
+            name="accept"
+            checked={agreed}
+            disabled={busy}
+            required
+            aria-required="true"
+            aria-invalid={!!error || undefined}
+            aria-describedby={error ? "scute-signin-terms-error" : undefined}
+            autoFocus={!preview}
+            onChange={(e) => setAgreed(e.target.checked)}
+          />
+          {copy.agreeLabel ?? `I agree to the ${names}`}
+        </label>
+      </div>
+      {terms.purposes.length > 0 && (
+        <fieldset className="scute-signin__consent-list" disabled={busy}>
+          <legend>{copy.purposesLabel ?? "Optional"}</legend>
+          {terms.purposes.map((p) => {
+            const id = `scute-signin-purpose-${p.key}`;
+            return (
+              <div key={p.key}>
+                <label className="scute-signin__check" htmlFor={id}>
+                  <input
+                    id={id}
+                    type="checkbox"
+                    name={`purpose:${p.key}`}
+                    checked={!!answers[p.key]}
+                    aria-describedby={p.description ? `${id}-hint` : undefined}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAnswers((current) => ({ ...current, [p.key]: checked }));
+                    }}
+                  />
+                  {p.label}
+                </label>
+                {p.description && <p id={`${id}-hint`} className="scute-signin__consent-hint">{p.description}</p>}
+              </div>
+            );
+          })}
+        </fieldset>
+      )}
+      {error && <ErrorBox id="scute-signin-terms-error">{error}</ErrorBox>}
+      <Button type="submit" variant="primary" busy={busy} disabled={!agreed} className="scute-signin__mt-24">
+        {copy.continueLabel ?? "Continue"}
+      </Button>
       <Different auth={auth} />
     </form>
   );

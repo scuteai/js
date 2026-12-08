@@ -3,8 +3,13 @@ import { accessTokenHeader, isBrowser, refreshTokenHeaders } from "./lib/helpers
 import { SCUTE_CLIENT_IP_HEADER, requireClientIp } from "./lib/clientIp";
 
 import type {
+  ListErasuresRequestParams,
   ListUsersRequestParams,
   ScuteAppData,
+  ScuteConsentRecordParams,
+  ScuteConsentState,
+  ScuteDataErasure,
+  ScuteDataExport,
   ScuteIdentifier,
   ScuteImpersonateParams,
   ScuteImpersonationHandoff,
@@ -477,6 +482,118 @@ class ScuteAdminApi extends ScuteBaseHttp {
         ...this._authorizationHeader,
       }
     );
+  }
+
+  // ── Consents and data rights ──
+  //
+  // Server side, with the app's secret key. Receipts are append-only and
+  // outlive an erase; erasure certificates hold no email or phone.
+
+  /**
+   * A user's consents: the terms, each purpose and its answer, and the
+   * receipts (newest first, up to 100).
+   * @param userId User ID
+   */
+  async getUserConsents(userId: UniqueIdentifier) {
+    return this.get<ScuteConsentState>(
+      `${this._v1Path}/users/${encodeURIComponent(userId)}/consents`,
+      this._authorizationHeader
+    );
+  }
+
+  /**
+   * Record consent collected elsewhere (your own form, a call, a contract).
+   * Answers the user's consent state.
+   * @param userId User ID
+   * @param params.acceptTerms - The user accepted the terms
+   * @param params.version - The `legal_version` accepted. Default: the current one
+   * @param params.purposes - Answers by key, e.g. `{ marketing_email: true }`
+   * @param params.source - "api" (default) or "dashboard"
+   */
+  async recordUserConsents(userId: UniqueIdentifier, params: ScuteConsentRecordParams) {
+    return this.post<ScuteConsentState>(
+      `${this._v1Path}/users/${encodeURIComponent(userId)}/consents`,
+      {
+        ...(params.acceptTerms !== undefined ? { accept_terms: params.acceptTerms } : null),
+        ...(params.version !== undefined ? { version: params.version } : null),
+        ...(params.purposes ? { purposes: params.purposes } : null),
+        source: params.source ?? "api",
+      },
+      this._authorizationHeader
+    );
+  }
+
+  /**
+   * A user's data in this app, as JSON (profile, passkeys, MFA factors,
+   * sessions, trusted devices, roles, consents, recent activity). No secrets.
+   * @param userId User ID
+   */
+  async exportUser(userId: UniqueIdentifier) {
+    return this.get<ScuteDataExport>(
+      `${this._v1Path}/users/${encodeURIComponent(userId)}/export`,
+      this._authorizationHeader
+    );
+  }
+
+  /**
+   * Erase a user from this app: the user, their sessions, passkeys, MFA
+   * factors, trusted devices and roles; their identity too when no other
+   * app in the workspace uses it. Consent receipts and the audit log are
+   * kept. Answers `{ certificate }`.
+   * @param userId User ID
+   */
+  async eraseUser(userId: UniqueIdentifier) {
+    return this.post<{ certificate: ScuteDataErasure }>(
+      `${this._v1Path}/users/${encodeURIComponent(userId)}/erase`,
+      { confirm: "ERASE" },
+      this._authorizationHeader
+    );
+  }
+
+  /**
+   * The app's erasure certificates, newest first, 50 per page.
+   * @param params.page Page number (from 1)
+   */
+  async listErasures(params?: ListErasuresRequestParams) {
+    const query = params?.page !== undefined ? `?${new URLSearchParams({ page: String(params.page) })}` : "";
+    const { data, error } = await this.get<
+      ScuteDataErasure[] | ({ erasures?: ScuteDataErasure[]; certificates?: ScuteDataErasure[] } & Partial<ScutePaginationMeta>)
+    >(`${this._v1Path}/erasures${query}`, this._authorizationHeader);
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    if (Array.isArray(data)) {
+      return { data: { erasures: data, pagination: null }, error: null };
+    }
+
+    const { erasures, certificates, ...pagination } = data ?? {};
+    return {
+      data: {
+        erasures: erasures ?? certificates ?? [],
+        pagination: Object.keys(pagination).length ? (pagination as Partial<ScutePaginationMeta>) : null,
+      },
+      error: null,
+    };
+  }
+
+  /**
+   * One erasure certificate.
+   * @param id Erasure ID
+   */
+  async getErasure(id: UniqueIdentifier) {
+    const { data, error } = await this.get<ScuteDataErasure | { certificate?: ScuteDataErasure; erasure?: ScuteDataErasure }>(
+      `${this._v1Path}/erasures/${encodeURIComponent(id)}`,
+      this._authorizationHeader
+    );
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    const wrapped = data as { certificate?: ScuteDataErasure; erasure?: ScuteDataErasure } | null;
+    return { data: (wrapped?.certificate ?? wrapped?.erasure ?? data) as ScuteDataErasure, error: null };
   }
 
   // ── Signing in as a user (support access) ──

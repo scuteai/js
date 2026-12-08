@@ -70,7 +70,168 @@ export type ScuteAppData = {
    * `mfa_enrollment_suggested` with `mfa_setup_prompt: true`.
    */
   mfa_setup_prompt?: boolean;
+  /** Terms of service link, or null. */
+  terms_url?: string | null;
+  /** Privacy policy link, or null. */
+  privacy_url?: string | null;
+  /**
+   * Version of the terms + privacy pair. Changing it asks everyone to
+   * accept again at their next sign-in (with `terms_acceptance_required`).
+   */
+  legal_version?: string | null;
+  /**
+   * A sign-in gets no session until the person has accepted the current
+   * `legal_version`: it answers `terms_acceptance_required` (acceptTerms).
+   */
+  terms_acceptance_required?: boolean;
+  /** Optional consents people can grant or withdraw (e.g. marketing email). */
+  consent_purposes?: ScuteConsentPurpose[];
   base_url: string;
+};
+
+/** An optional consent the app asks for, e.g. `{ key: "marketing_email", label: "Product news by email" }`. */
+export type ScuteConsentPurpose = {
+  /** Matches `^[a-z0-9_]{1,40}$`. */
+  key: string;
+  label: string;
+  description?: string | null;
+};
+
+/** A purpose on the sign-in's terms step, with what the person answered last. */
+export type ScuteSignInConsentPurpose = ScuteConsentPurpose & { granted: boolean };
+
+/**
+ * The app wants its current terms accepted before the sign-in goes on. Runs
+ * before the contact and MFA steps. Finish it with acceptTerms.
+ */
+export type ScuteTermsAcceptanceRequiredResponse = {
+  terms_acceptance_required: true;
+  app_user_id: string;
+  setup_token: string;
+  setup_expires_at?: string;
+  legal: {
+    terms_url: string | null;
+    privacy_url: string | null;
+    version: string | null;
+    purposes: ScuteSignInConsentPurpose[];
+  };
+};
+
+/** One grant or withdrawal (append-only; kept after an erase). */
+export type ScuteConsentReceipt = {
+  id: UniqueIdentifier;
+  kind: "terms" | "purpose";
+  /** "terms", or the purpose key. */
+  key: string;
+  /** The `legal_version` accepted (terms only). */
+  version: string | null;
+  granted: boolean;
+  source: "sign_in" | "self_service" | "api" | "dashboard";
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string;
+};
+
+/** A purpose and the person's current answer. Never answered: `granted: false, updated_at: null`. */
+export type ScutePurposeConsent = ScuteConsentPurpose & {
+  granted: boolean;
+  updated_at: string | null;
+};
+
+/** A person's consents: terms, purposes, and receipts (newest first, up to 100). */
+export type ScuteConsentState = {
+  terms: {
+    required: boolean;
+    current_version: string | null;
+    accepted_version: string | null;
+    accepted_at: string | null;
+    up_to_date: boolean;
+    terms_url: string | null;
+    privacy_url: string | null;
+  };
+  purposes: ScutePurposeConsent[];
+  history: ScuteConsentReceipt[];
+};
+
+/** Purpose answers by key, e.g. `{ marketing_email: true }`. Unknown keys are ignored. */
+export type ScuteConsentPurposeAnswers = Record<string, boolean>;
+
+/** What a signed-in person changes (updateMyConsents). Only changes are recorded. */
+export type ScuteConsentUpdate = {
+  acceptTerms?: boolean;
+  purposes?: ScuteConsentPurposeAnswers;
+};
+
+/** Consent collected elsewhere, recorded with the secret key (admin.recordUserConsents). */
+export type ScuteConsentRecordParams = {
+  acceptTerms?: boolean;
+  /** The `legal_version` accepted. Default: the current one. */
+  version?: string;
+  purposes?: ScuteConsentPurposeAnswers;
+  /** "api" (default) or "dashboard". */
+  source?: "api" | "dashboard";
+};
+
+/** A person's data in an app (export format version 1). Holds no secrets. */
+export type ScuteDataExport = {
+  export_version: number;
+  generated_at: string;
+  app: { id: UniqueIdentifier; name: string };
+  user: {
+    id: UniqueIdentifier;
+    external_id: string | null;
+    status: string;
+    created_at: string;
+    last_signed_in_at: string | null;
+    email: string | null;
+    email_confirmed_at: string | null;
+    phone: string | null;
+    phone_confirmed_at: string | null;
+    name: string | null;
+    alternate_phones: unknown[];
+    meta: Record<string, unknown>;
+    notification_opt_outs: unknown[];
+  };
+  passkeys: Array<{ id: UniqueIdentifier; name: string | null; created_at: string; last_used_at: string | null }>;
+  mfa_factors: Array<{ method: string; verified: boolean; created_at: string }>;
+  sessions: Array<{ id: UniqueIdentifier; type: string; user_agent: string | null; created_at: string; last_used_at: string | null }>;
+  trusted_devices: Array<{ id: UniqueIdentifier; created_at: string; expires_at: string | null }>;
+  roles: string[];
+  consents: ScuteConsentState;
+  /** The last 1000 audit events about this person in this app. */
+  activity: Array<{ event: string; at: string; ip: string | null; description: string | null }>;
+};
+
+/** The certificate of an erase (stored without any email or phone). */
+export type ScuteDataErasure = {
+  id: UniqueIdentifier;
+  app_id: UniqueIdentifier;
+  app_user_id: UniqueIdentifier;
+  user_id: UniqueIdentifier;
+  source: "self_service" | "api" | "dashboard";
+  requested_by: { type: "user" } | { type: "api_key" } | { type: "member"; id: string };
+  /** False when another app in the workspace still uses the identity. */
+  identity_erased: boolean;
+  /** "used_by_other_apps" when the identity was kept, else null. */
+  identity_kept_reason: string | null;
+  removed: {
+    sessions: number;
+    passkeys: number;
+    mfa_factors: number;
+    trusted_devices: number;
+    roles: number;
+    oauth_grants: number;
+    challenges_scrubbed: number;
+  } & Record<string, number>;
+  /** Kept on purpose, e.g. ["consent_receipts", "audit_log"]. */
+  retained: string[];
+  erased_at: string;
+  /** sha256 hex of the canonical JSON of the fields above. */
+  digest: string;
+};
+
+export type ListErasuresRequestParams = {
+  page?: number;
 };
 
 export interface ScuteUserMetaDataSchema {
@@ -431,10 +592,22 @@ export type ScuteMfaEnrollment = {
 /**
  * What a sign-in asks next instead of a session: a second factor
  * (`mfaRequired`, with `mfaEnrollmentRequired` and `setupToken` when one has
- * to be set up first), or a confirmed email or phone
- * (`contactVerificationRequired`).
+ * to be set up first), a confirmed email or phone
+ * (`contactVerificationRequired`), or the app's terms accepted
+ * (`termsAcceptanceRequired`, finished with acceptTerms).
  */
 export type ScuteSignInStep =
+  | {
+      termsAcceptanceRequired: true;
+      setupToken: string;
+      setupExpiresAt: string | null;
+      termsUrl: string | null;
+      privacyUrl: string | null;
+      /** The `legal_version` to accept. */
+      legalVersion: string | null;
+      /** Optional consents to offer, with what the person answered last. */
+      purposes: ScuteSignInConsentPurpose[];
+    }
   | {
       mfaRequired: true;
       mfaEnrollmentRequired: boolean;

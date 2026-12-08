@@ -77,6 +77,16 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     contactVerification: view === "contact_verify"
       ? { field: "email", challenge: { token: "preview", status: "pending", purpose: "verify_contact", method: "email_otp", expires_at: "" }, setupToken: null, sentTo: null }
       : null,
+    termsAcceptance: view === "terms_accept"
+      ? {
+          setupToken: "preview",
+          termsUrl: p.termsUrl ?? "https://example.com/terms",
+          privacyUrl: p.privacyUrl ?? "https://example.com/privacy",
+          legalVersion: null,
+          purposes: (p.consentPurposes ?? []).map((purpose) => ({ ...purpose, granted: false })),
+        }
+      : null,
+    appLegal: null,
     completedChallenge: view === "challenge_completed" ? { intent: null, intentFields: null } : null,
     finishingOnOtherDevice: false,
     mfaFactorNotAllowed: view === "mfa_enroll_suggest" && !!p.mfaFactorNotAllowed,
@@ -108,6 +118,7 @@ export function previewFlow(p: ScuteSignInPreview): ScuteAuthFlow {
     submitContactCode: neverAccepted,
     resendContactCode: noFailure,
     changeContact: nothing,
+    acceptTerms: noFailure,
     resend: noFailure,
     signInWithOAuth: nothing,
     skipMfaEnrollment: nothing,

@@ -48,7 +48,8 @@ import { ScuteSignIn } from "@scute/auth-ui-react";
 | `copy.emailPlaceholder` | `string` | `"name@company.com"` | The field's placeholder. |
 | `copy.continueLabel` | `string` | `"Continue"` | The submit button. |
 | `legal.termsUrl` | `string` | none | Links "Terms" under the form. |
-| `legal.privacyUrl` | `string` | none | Links "Privacy Policy" under the form. The line shows when either is set. |
+| `legal.privacyUrl` | `string` | none | Links "Privacy Policy" under the form. The line shows when either is set. When the app requires its terms to be accepted (Scute setting `terms_acceptance_required`), the app's own `terms_url` and `privacy_url` are linked instead. |
+| `copy.terms` | `ScuteSignInTermsCopy` | see [Terms step](#terms-step) | Words on the terms step: `title`, `subtitle`, `agreeLabel`, `purposesLabel`, `continueLabel`. |
 | `methods.google` | `boolean` | `false` | Adds "Continue with Google". Set Google up for your app in Scute first. |
 | `defaultEmail` | `string` | none | The email the field starts with (an invited address, the last one used here). Shown until the visitor edits it; "Use a different email" starts empty. |
 | `preview` | `AuthFlowView \| ScuteSignInPreview` | none | Draws one step with sample data instead of running the sign-in. See [Previews](#previews). |
@@ -61,6 +62,7 @@ All prop types are exported: `ScuteSignInProps`, `ScuteSignInAppearance`, `Scute
 - **Email**, then whatever the app is set up for: a passkey, a magic link (with polling, so opening the link on another device signs this page in), or a 6-digit code (paste or type, sends itself when full).
 - **Resend** of the link or the code, once every 30 seconds.
 - **Attack protection**: when Scute wants to confirm an unusual magic link sign-in, the visitor gets a code and enters it right there; the same link then signs in.
+- **Terms step**: when the app requires its current terms to be accepted, a step with the terms and privacy links, a required "I agree" checkbox and the app's optional purposes, before the contact and MFA steps (see [Terms step](#terms-step)).
 - **MFA**: authenticator app, email or text code (with resend), backup codes (8 characters), and switching between the methods the visitor has. When the app lets people trust devices, a "Trust this device for N days" checkbox (off until ticked) goes with the code.
 - **2FA setup prompt**: with MFA optional and "Ask users without a second factor to set one up" on, people without a second factor see "Secure your account with 2FA" after signing in (see [2FA setup prompt](#2fa-setup-prompt)).
 - **Passkey offer** after a link or a code, skipped where the browser can't make a passkey (an http page, an old browser).
@@ -120,7 +122,27 @@ function Mascot() {
 <ScuteSignIn preview={{ view: "error", errorCode: "ip_blocked" }} />
 ```
 
-`ScuteSignInPreview` is `{ view, email?, error?, errorCode?, mfaMethod?, mfaMethods?, mfaSetupPrompt?, appName?, verificationMethod?, mfaGraceDaysRemaining?, deviceTrustDays? }`; `view` is any of the flow's steps (listed under [Headless](#headless-usescuteauthflow)).
+`ScuteSignInPreview` is `{ view, email?, error?, errorCode?, mfaMethod?, mfaMethods?, mfaSetupPrompt?, appName?, verificationMethod?, mfaGraceDaysRemaining?, deviceTrustDays?, termsUrl?, privacyUrl?, consentPurposes? }`; `view` is any of the flow's steps (listed under [Headless](#headless-usescuteauthflow)).
+
+## Terms step
+
+Set it up in Scute, on the app: `terms_url` and/or `privacy_url`, `legal_version`, `terms_acceptance_required: true`, and optionally `consent_purposes` (for example `{ key: "marketing_email", label: "Product news by email" }`). Changing `legal_version` asks everyone to accept again at their next sign-in.
+
+After the first factor, someone who has not accepted the current version sees "Review our terms": links to the terms and privacy policy (from the app's settings), an "I agree to the Terms of Service and Privacy Policy" checkbox that must be ticked before Continue is enabled, and one checkbox per purpose under "Optional". A purpose starts as the person last answered it, so it is unchecked unless they granted it before. Continue records the acceptance and the purpose answers, then the sign-in goes on: signed in, or the contact or MFA step. An expired step ends on "This sign-in timed out".
+
+```tsx
+<ScuteSignIn
+  copy={{
+    terms: {
+      title: "Before you continue",
+      agreeLabel: "I agree to the Acme Terms and Privacy Policy",
+      continueLabel: "Accept and continue",
+    },
+  }}
+/>
+```
+
+Preview it with `<ScuteSignIn preview={{ view: "terms_accept", consentPurposes: [{ key: "news", label: "News by email" }] }} />`.
 
 ## 2FA setup prompt
 
@@ -278,7 +300,9 @@ createRoot(document.getElementById("root")!).render(<Root />);
 
 `useScuteAuthFlow()` drives the same flow with no UI. Render by `view`:
 
-`loading`, `login`, `magic_pending`, `magic_verifying`, `verification_required`, `otp_input`, `webauthn_verify`, `webauthn_register`, `webauthn_register_success`, `mfa_verify`, `mfa_enroll`, `mfa_enroll_suggest`, `error`, `authenticated`.
+`loading`, `login`, `magic_pending`, `magic_verifying`, `verification_required`, `otp_input`, `webauthn_verify`, `webauthn_register`, `webauthn_register_success`, `mfa_verify`, `mfa_enroll`, `mfa_enroll_suggest`, `contact_verify`, `terms_accept`, `challenge_completed`, `error`, `authenticated`.
+
+On `terms_accept`, `termsAcceptance` holds `{ setupToken, termsUrl, privacyUrl, legalVersion, purposes }` and `acceptTerms(purposes?)` (purposes by key, e.g. `{ marketing_email: true }`) finishes the step; it resolves to the error message, or null. `appLegal` holds the app's own `{ termsUrl, privacyUrl, acceptanceRequired }` once its settings load.
 
 It returns the state (`identifier`, `error`, `errorCode`, `submitting`, `resendIn`, `resent`, `resendError`, `verification`, `mfaChallenge`, `mfaAvailableMethods`, `deviceTrustOffered`, `deviceTrustDays`, `trustDevice`, `passkeysSupported`, ...) and the actions (`submitIdentifier`, `submitOtp`, `submitVerificationCode`, `resend`, `submitMfaCode`, `resendMfaCode`, `switchMfaMethod`, `setTrustDevice`, `registerPasskey`, `skipPasskey`, `skipMfaEnrollment`, `signInWithOAuth`, `retry`, `signOut`). `errorCode` carries the API's code for a refusal: `user_banned`, `user_suspended`, `ip_blocked`, `country_blocked` or `security_block`. The page waiting for a magic link stops waiting on a refusal (view `error`), and moves to `verification_required` when attack protection wants a code on this device; `submitVerificationCode` then finishes the sign-in through the link's status. When the app's settings don't load, the flow starts on `error` with `errorCode` `"app_settings_unavailable"` (exported as `APP_SETTINGS_UNAVAILABLE`), and `retry` loads them again.
 

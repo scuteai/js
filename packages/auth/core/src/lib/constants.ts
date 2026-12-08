@@ -31,6 +31,11 @@ export const AUTH_CHANGE_EVENTS = {
    * (D15): see `pendingContactVerification`.
    */
   CONTACT_VERIFICATION_REQUIRED: "contact_verification_required",
+  /**
+   * The app wants its current terms accepted before the sign-in goes on:
+   * see `pendingTermsAcceptance` and acceptTerms.
+   */
+  TERMS_ACCEPTANCE_REQUIRED: "terms_acceptance_required",
 } as const;
 
 /**
@@ -86,6 +91,7 @@ export const _SCUTE_REFRESH_HEADER = "X-Refresh-Token";
 
 /**
  * The header that carries a sign-in's setup-only pass (`setup_token`): it
- * sets up a second factor (D18) and works on the MFA enroll routes only.
+ * sets up a second factor (D18) on the MFA enroll routes, and finishes the
+ * terms step (`/sign_in/terms`).
  */
 export const SCUTE_SETUP_TOKEN_HEADER = "X-Scute-Setup-Token";

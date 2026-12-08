@@ -107,6 +107,12 @@ import type {
   ScuteSignInStep,
   ScuteMfaEnrollmentSuggestion,
   ScuteMfaStatus,
+  ScuteTermsAcceptanceRequiredResponse,
+  ScuteConsentPurposeAnswers,
+  ScuteConsentState,
+  ScuteConsentUpdate,
+  ScuteDataExport,
+  ScuteDataErasure,
 } from "./lib/types/scute";
 
 const DEFAULT_PREFERENCES = {
@@ -815,6 +821,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       | ScuteTokenPayload
       | ScuteMfaRequiredResponse
       | ScuteContactVerificationRequiredResponse
+      | ScuteTermsAcceptanceRequiredResponse
       | ScuteVerificationRequiredResponse
       | { message?: string }
       | null,
@@ -855,6 +862,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
   private _mfaRequired(mfaPayload: ScuteMfaRequiredResponse) {
     this._pendingMfaChallenge = mfaPayload;
     this._pendingContactVerification = null;
+    this._pendingTermsAcceptance = null;
 
     if (mfaPayload.mfa_enrollment_required) {
       this.emitAuthChangeEvent(AUTH_CHANGE_EVENTS.MFA_ENROLLMENT_REQUIRED);
@@ -883,6 +891,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
   private _contactVerificationRequired(payload: ScuteContactVerificationRequiredResponse) {
     this._pendingContactVerification = payload;
     this._pendingMfaChallenge = null;
+    this._pendingTermsAcceptance = null;
     this.emitAuthChangeEvent(AUTH_CHANGE_EVENTS.CONTACT_VERIFICATION_REQUIRED);
 
     return {
@@ -895,13 +904,39 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
   }
 
   /**
-   * The step a sign-in answer asks for instead of a session (MFA, a factor
-   * to set up, a contact to confirm), recorded and announced; null when the
-   * answer is a session.
+   * A sign-in stopped to accept the app's terms: keeps the setup pass for
+   * acceptTerms, says so with TERMS_ACCEPTANCE_REQUIRED, and answers what
+   * the caller shows.
+   */
+  private _termsAcceptanceRequired(payload: ScuteTermsAcceptanceRequiredResponse) {
+    this._pendingTermsAcceptance = payload;
+    this._pendingMfaChallenge = null;
+    this._pendingContactVerification = null;
+    this.emitAuthChangeEvent(AUTH_CHANGE_EVENTS.TERMS_ACCEPTANCE_REQUIRED);
+
+    const legal = payload.legal ?? ({} as Partial<ScuteTermsAcceptanceRequiredResponse["legal"]>);
+    return {
+      termsAcceptanceRequired: true as const,
+      setupToken: payload.setup_token,
+      setupExpiresAt: payload.setup_expires_at ?? null,
+      termsUrl: legal.terms_url ?? null,
+      privacyUrl: legal.privacy_url ?? null,
+      legalVersion: legal.version ?? null,
+      purposes: Array.isArray(legal.purposes) ? legal.purposes : [],
+    };
+  }
+
+  /**
+   * The step a sign-in answer asks for instead of a session (the terms to
+   * accept, MFA, a factor to set up, a contact to confirm), recorded and
+   * announced; null when the answer is a session.
    */
   private _signInStep(payload: unknown): ScuteSignInStep | null {
     const answer = payload as Record<string, unknown> | null;
     if (!answer || typeof answer !== "object") return null;
+    if (answer.terms_acceptance_required) {
+      return this._termsAcceptanceRequired(answer as unknown as ScuteTermsAcceptanceRequiredResponse);
+    }
     if (answer.contact_verification_required) {
       return this._contactVerificationRequired(answer as unknown as ScuteContactVerificationRequiredResponse);
     }
@@ -923,6 +958,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
 
     this._pendingMfaChallenge = null;
     this._pendingContactVerification = null;
+    this._pendingTermsAcceptance = null;
     const { error } = await this.signInWithTokenPayload(payload as ScuteTokenPayload);
     return { data: null, error: error ?? null };
   }
@@ -1058,6 +1094,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       | ScuteMfaRequiredResponse
       | ScuteVerificationRequiredResponse
       | ScuteContactVerificationRequiredResponse
+      | ScuteTermsAcceptanceRequiredResponse
       | ScuteChallengeLinkCompletedResponse
     >(
       "/magic_links/authenticate",
@@ -1112,7 +1149,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
    * @see {@link verifyOtp}
    */
   private async _verifyOtpRequest(otp: string, user_id: UniqueIdentifier) {
-    return this.post<ScuteTokenPayload | ScuteMfaRequiredResponse | ScuteContactVerificationRequiredResponse>(
+    return this.post<ScuteTokenPayload | ScuteMfaRequiredResponse | ScuteContactVerificationRequiredResponse | ScuteTermsAcceptanceRequiredResponse>(
       "/otps/verify",
       {
         otp,
@@ -1450,6 +1487,49 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
   // `setup_token`), the person names it first (addSignInContact). The code
   // is verified with the challenge token alone, no app key.
   // -----------------------------------------------------------------------
+
+  // -----------------------------------------------------------------------
+  // Accept the app's terms while signing in
+  //
+  // An app with `terms_acceptance_required` answers a sign-in with
+  // `terms_acceptance_required` and a setup pass until the person accepts
+  // the current `legal_version`. It runs before the contact and MFA steps.
+  // -----------------------------------------------------------------------
+
+  /** The pending "accept the terms" step of a sign-in, if any. */
+  private _pendingTermsAcceptance: ScuteTermsAcceptanceRequiredResponse | null = null;
+
+  /** The pending "accept the terms" step of a sign-in, if any. */
+  get pendingTermsAcceptance() {
+    return this._pendingTermsAcceptance;
+  }
+
+  /**
+   * Accept the app's current terms and finish the sign-in's terms step
+   * (`POST /v1/auth/:app_id/sign_in/terms`, no API key). Answers the next
+   * step (`data`: a contact to confirm, MFA, a factor to set up), or signs
+   * in (`data` null, SIGNED_IN). Errors: 401 setup_expired (sign in again),
+   * 422 terms_not_accepted.
+   * @param params.setupToken - Default: the pending step's
+   * @param params.purposes - Optional consents by key, e.g. `{ marketing_email: true }`
+   */
+  async acceptTerms(params: { setupToken?: string; purposes?: ScuteConsentPurposeAnswers } = {}) {
+    const token = params.setupToken ?? this._pendingTermsAcceptance?.setup_token;
+    if (!token) {
+      return { data: null, error: new InvalidMagicLinkError() };
+    }
+
+    const { data, error } = await this.post<unknown>(
+      "/sign_in/terms",
+      { accept: true, ...(params.purposes ? { purposes: params.purposes } : null) },
+      setupTokenHeader(token)
+    );
+    if (error) {
+      return { data: null, error };
+    }
+
+    return this._finishSignIn(data);
+  }
 
   /** The pending "confirm your email or phone" step of a sign-in, if any. */
   private _pendingContactVerification: ScuteContactVerificationRequiredResponse | null = null;
@@ -2118,6 +2198,89 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
     return this.delete(`/trusted_devices/${encodeURIComponent(id)}`, accessTokenHeader(auth.access));
   }
 
+  // ── Consents and data rights (the signed-in person) ──
+
+  /**
+   * The signed-in person's consents: the terms (accepted version, whether
+   * it is the current one), each purpose and its answer, and the receipts
+   * (newest first, up to 100).
+   */
+  async getMyConsents() {
+    const { data: auth, error } = await this.getAuthToken();
+    if (error) {
+      return { data: null, error };
+    }
+
+    return this.get<ScuteConsentState>("/current_user/consents", accessTokenHeader(auth.access));
+  }
+
+  /**
+   * Accept the current terms and/or grant or withdraw purposes. Records a
+   * receipt (source `self_service`) for each change only; answers the new
+   * consent state.
+   * @param update.acceptTerms - Accept the app's current `legal_version`
+   * @param update.purposes - Answers by key, e.g. `{ marketing_email: false }`
+   */
+  async updateMyConsents(update: ScuteConsentUpdate) {
+    const { data: auth, error } = await this.getAuthToken();
+    if (error) {
+      return { data: null, error };
+    }
+
+    return this.put<ScuteConsentState>(
+      "/current_user/consents",
+      {
+        ...(update.acceptTerms !== undefined ? { accept_terms: update.acceptTerms } : null),
+        ...(update.purposes ? { purposes: update.purposes } : null),
+      },
+      accessTokenHeader(auth.access)
+    );
+  }
+
+  /**
+   * The signed-in person's data in this app, as JSON (profile, passkeys,
+   * MFA factors, sessions, trusted devices, roles, consents, recent
+   * activity). No secrets.
+   */
+  async exportMyData() {
+    const { data: auth, error } = await this.getAuthToken();
+    if (error) {
+      return { data: null, error };
+    }
+
+    return this.get<ScuteDataExport>("/current_user/export", accessTokenHeader(auth.access));
+  }
+
+  /**
+   * Erase the signed-in person from this app (sends `confirm: "ERASE"`).
+   * Needs a recent sign-in (the app's `mfa_reverify_minutes`) or a completed
+   * step-up/MFA challenge token in `challenge`; otherwise 403
+   * `verification_required` (see needsReverification()). On success the
+   * session is gone: it is removed here too (SIGNED_OUT), and the answer is
+   * the erasure certificate.
+   * @param options.challenge - A completed step-up or MFA challenge's token
+   */
+  async eraseMyAccount(options: { challenge?: string } = {}) {
+    const { data: auth, error } = await this.getAuthToken();
+    if (error) {
+      return { data: null, error };
+    }
+
+    const { data, error: eraseError } = await this.post<{ certificate: ScuteDataErasure }>(
+      "/current_user/erase",
+      { confirm: "ERASE", ...(options.challenge ? { challenge: options.challenge } : null) },
+      accessTokenHeader(auth.access)
+    );
+    if (eraseError) {
+      return { data: null, error: eraseError };
+    }
+
+    // The server ended every session of this person: nothing to revoke.
+    await this.removeSession();
+    this.emitAuthChangeEvent(AUTH_CHANGE_EVENTS.SIGNED_OUT, sessionUnAuthenticatedState());
+    return { data, error: null };
+  }
+
   /**
    * Check for an identifier and return the user if any.
    * @param identifier {ScuteIdentifier}
@@ -2392,8 +2555,8 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       return { data: null, error: finalizeError };
     }
 
-    // MFA or a contact to confirm after WebAuthn: no session yet
-    if (data && ("mfa_required" in data || "contact_verification_required" in data)) {
+    // MFA, a contact to confirm or the terms to accept after WebAuthn: no session yet
+    if (data && ("mfa_required" in data || "contact_verification_required" in data || "terms_acceptance_required" in data)) {
       return { data: data as any, error: null };
     }
 
@@ -2430,7 +2593,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
   private async _webauthnFinalizeLoginRequest(
     credential: webauthn.PublicKeyCredentialWithAssertionJSON
   ) {
-    return this.post<ScuteTokenPayload | ScuteMfaRequiredResponse | ScuteContactVerificationRequiredResponse>("/webauthn/login/finalize", credential);
+    return this.post<ScuteTokenPayload | ScuteMfaRequiredResponse | ScuteContactVerificationRequiredResponse | ScuteTermsAcceptanceRequiredResponse>("/webauthn/login/finalize", credential);
   }
 
   /**
@@ -2573,6 +2736,7 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
       | ScuteTokenPayload
       | ScuteMfaRequiredResponse
       | ScuteContactVerificationRequiredResponse
+      | ScuteTermsAcceptanceRequiredResponse
       | ScuteVerificationRequiredResponse
       | { message?: string }
     >("/magic_links/status", {
@@ -3018,8 +3182,9 @@ const isVerificationRequired = (payload: unknown): payload is ScuteVerificationR
   !!payload && typeof payload === "object" &&
   (payload as { verification_required?: unknown }).verification_required === true;
 
-/** Whether a sign-in answer is a step to take (MFA or a contact to confirm). */
+/** Whether a sign-in answer is a step to take (the terms, MFA or a contact to confirm). */
 const isSignInStep = (data: object): data is ScuteSignInStep =>
+  ("termsAcceptanceRequired" in data && !!(data as { termsAcceptanceRequired?: boolean }).termsAcceptanceRequired) ||
   ("mfaRequired" in data && !!(data as { mfaRequired?: boolean }).mfaRequired) ||
   ("contactVerificationRequired" in data && !!(data as { contactVerificationRequired?: boolean }).contactVerificationRequired);
 
