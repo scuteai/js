@@ -1,5 +1,14 @@
 # with-nextjs-mfa-rbac
 
+## 0.1.1-next.1
+
+### Patch Changes
+
+- Updated dependencies [86c8baf]
+  - @scute/react-hooks@0.9.0-next.7
+  - @scute/auth-ui-react@0.4.0-next.7
+  - @scute/nextjs-handlers@0.9.0-next.8
+
 ## 0.1.1-next.0
 
 ### Patch Changes
