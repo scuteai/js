@@ -16,6 +16,10 @@ describe("@scute/react-hooks public surface", () => {
     expect(typeof pkg.useBackupCodes).toBe("function");
   });
 
+  it("exports the consents hook", () => {
+    expect(typeof pkg.useConsents).toBe("function");
+  });
+
   it("main re-exports the same bindings as index", () => {
     for (const key of Object.keys(main)) {
       expect((pkg as Record<string, unknown>)[key]).toBe((main as Record<string, unknown>)[key]);

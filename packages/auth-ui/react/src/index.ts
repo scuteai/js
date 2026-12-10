@@ -2,7 +2,7 @@
 
 // Auth flow (login / signup / passkey / MFA)
 export { useScuteAuthFlow, RESEND_COOLDOWN_SECONDS, APP_SETTINGS_UNAVAILABLE } from "./useScuteAuthFlow";
-export type { AuthFlowView, MfaEntraPushState, SignInRefusalCode } from "./useScuteAuthFlow";
+export type { AuthFlowView, MfaEntraPushState, SignInRefusalCode, TermsAcceptanceState, AppLegalSettings } from "./useScuteAuthFlow";
 
 // Profile / account management
 export { useUserProfile } from "./useUserProfile";
@@ -68,6 +68,7 @@ export type {
   ScuteSignInProps,
   ScuteSignInAppearance,
   ScuteSignInCopy,
+  ScuteSignInTermsCopy,
   ScuteSignInLegal,
   ScuteSignInMethods,
   ScuteSignInMood,

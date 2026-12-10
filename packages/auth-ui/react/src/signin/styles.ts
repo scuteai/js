@@ -433,6 +433,12 @@ export const SIGN_IN_CSS = `
   cursor: pointer;
 }
 .scute-signin__check input:focus-visible { outline: 2px solid var(--scute-accent-color); outline-offset: 2px; }
+.scute-signin__consent { margin-top: 16px; }
+.scute-signin__consent .scute-signin__check { align-items: flex-start; margin-top: 0; color: var(--scute-ink); }
+.scute-signin__consent .scute-signin__check input { margin-top: 2px; }
+.scute-signin__consent-hint { margin: 4px 0 0 24px; font-size: 13px; line-height: 18px; color: var(--scute-ink-soft); }
+.scute-signin__consent-list { display: flex; flex-direction: column; gap: 12px; margin: 20px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--scute-line); min-width: 0; }
+.scute-signin__consent-list legend { padding: 0; font-size: 13px; line-height: 20px; color: var(--scute-ink-soft); }
 .scute-signin__others-label { font-size: 13px; line-height: 20px; color: var(--scute-ink-soft); }
 .scute-signin__others-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 

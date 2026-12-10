@@ -36,9 +36,29 @@ export type ScuteSignInCopy = {
   emailLabel?: string;
   emailPlaceholder?: string;
   continueLabel?: string;
+  /** The words on the "accept the terms" step (the app requires acceptance). */
+  terms?: ScuteSignInTermsCopy;
 };
 
-/** Links in the line under the form. It shows only when at least one is set. */
+/** The words on the "accept the terms" step. Every field is optional. */
+export type ScuteSignInTermsCopy = {
+  /** Default "Review our terms". */
+  title?: string;
+  /** Default: "To continue, read and accept the Terms of Service and Privacy Policy." (naming the links the app has). */
+  subtitle?: string;
+  /** The required checkbox. Default: "I agree to the Terms of Service and Privacy Policy" (naming the links the app has). */
+  agreeLabel?: string;
+  /** Above the optional purposes. Default "Optional". */
+  purposesLabel?: string;
+  /** Default "Continue". */
+  continueLabel?: string;
+};
+
+/**
+ * Links in the line under the form. It shows only when at least one is set.
+ * When the app itself requires its terms to be accepted, the app's own
+ * `terms_url` and `privacy_url` (Scute settings) are shown instead.
+ */
 export type ScuteSignInLegal = {
   termsUrl?: string;
   privacyUrl?: string;
@@ -91,6 +111,12 @@ export type ScuteSignInPreview = {
   deviceTrustDays?: number;
   /** On "login": the way this browser last signed in, tagged "Last used" ("email", "phone", "passkey", "sso" or "google"). */
   lastUsed?: string;
+  /** On "terms_accept": the terms link. Default "https://example.com/terms". */
+  termsUrl?: string;
+  /** On "terms_accept": the privacy policy link. Default "https://example.com/privacy". */
+  privacyUrl?: string;
+  /** On "terms_accept": the optional purposes offered. Default none. */
+  consentPurposes?: Array<{ key: string; label: string; description?: string | null }>;
 };
 
 export type ScuteSignInProps = {
