@@ -13,6 +13,7 @@ import {
   AUTH_PREFIX,
   BASE_URL,
   createServer,
+  installBrowser,
   KEYS,
   MemoryAdapter,
   quietPreferences,
@@ -202,6 +203,120 @@ describe("in the browser", () => {
 
     expect(await client.stopImpersonating()).toBe(false);
     expect(server.callsTo("DELETE", CURRENT_USER)).toHaveLength(0);
+  });
+});
+
+// SEC-97: the support person's own session kept aside must not outlive a
+// sign-out or the end of the session as the user.
+describe("signing out or the session ending while signed in as a user", () => {
+  const REFRESH = `${AUTH_PREFIX}/tokens/refresh`;
+  const revokedWith = () => server.callsTo("DELETE", CURRENT_USER).map((c) => c.headers["x-authorization"]);
+
+  it("signOut() drops the kept session and ends it on the server", async () => {
+    const own = { access: accessToken({ uuid: "user_9" }), refresh: refreshToken() };
+    seedSession(storage, own);
+    const client = newClient();
+    const tokens = impersonationTokens();
+    await client.beginImpersonation(tokens);
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(true);
+
+    expect(await client.signOut()).toBe(true);
+
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+    expect(storage.map.has(KEYS.access)).toBe(false);
+    expect(storage.map.has(KEYS.refresh)).toBe(false);
+    expect(revokedWith()).toEqual([tokens.access, own.access]);
+    // Nothing left to come back to.
+    expect(await client.stopImpersonating()).toBe(false);
+  });
+
+  it("signOut() in a browser drops the kept session too", async () => {
+    installBrowser();
+    const own = { access: accessToken({ uuid: "user_9" }), refresh: refreshToken() };
+    seedSession(storage, own);
+    const client = newClient();
+    await client.beginImpersonation(impersonationTokens());
+
+    await client.signOut();
+
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+    expect(revokedWith()).toContain(own.access);
+  });
+
+  it("ends a kept session whose access token ran out with a fresh one from its refresh token", async () => {
+    const kept = { access: accessToken({ uuid: "user_9", expiresIn: -60 }), refresh: refreshToken() };
+    const fresh = accessToken({ uuid: "user_9" });
+    server.on("POST", REFRESH, { body: { access: fresh, refresh: kept.refresh, access_expires_at: "" } });
+    const tokens = impersonationTokens();
+    seedSession(storage, { access: tokens.access });
+    storage.seed(IMPERSONATOR_KEY, JSON.stringify(kept));
+    const client = newClient();
+
+    await client.signOut();
+
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+    expect(server.callsTo("POST", REFRESH)[0].headers["x-refresh-token"]).toBe(kept.refresh);
+    expect(revokedWith()).toEqual([tokens.access, fresh]);
+  });
+
+  it("still drops the kept session when the server can't end it", async () => {
+    const own = { access: accessToken({ uuid: "user_9" }), refresh: refreshToken() };
+    const tokens = impersonationTokens();
+    seedSession(storage, { access: tokens.access });
+    storage.seed(IMPERSONATOR_KEY, JSON.stringify(own));
+    server.on("DELETE", CURRENT_USER, (call) =>
+      call.headers["x-authorization"] === own.access ? new Error("network down") : { status: 200, body: {} }
+    );
+    const client = newClient();
+
+    expect(await client.signOut()).toBe(true);
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+  });
+
+  it("drops and ends it when the session as the user is refused (ended from the dashboard)", async () => {
+    const own = { access: accessToken({ uuid: "user_9" }), refresh: refreshToken() };
+    const tokens = impersonationTokens();
+    seedSession(storage, { access: tokens.access });
+    storage.seed(IMPERSONATOR_KEY, JSON.stringify(own));
+    server.on("GET", CURRENT_USER, { status: 401, body: { error: "invalid token" } });
+    const client = newClient();
+    const rec = recordEvents(client);
+
+    const { data } = await client.getSession();
+
+    expect(data.session?.status).toBe("unauthenticated");
+    expect(rec.names()).toContain(AUTH_CHANGE_EVENTS.SESSION_EXPIRED);
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+    expect(storage.map.has(KEYS.access)).toBe(false);
+    expect(revokedWith()).toEqual([own.access]);
+  });
+
+  it("drops and ends it when the session as the user runs out in a browser (no refresh token)", async () => {
+    installBrowser();
+    const own = { access: accessToken({ uuid: "user_9" }), refresh: refreshToken() };
+    const tokens = impersonationTokens(5);
+    seedSession(storage, { access: tokens.access });
+    storage.seed(IMPERSONATOR_KEY, JSON.stringify(own));
+    const client = newClient();
+    const rec = recordEvents(client);
+
+    const { data } = await client.getSession();
+
+    expect(data.session?.status).toBe("unauthenticated");
+    expect(rec.names()).toContain(AUTH_CHANGE_EVENTS.SIGNED_OUT);
+    expect(storage.map.has(IMPERSONATOR_KEY)).toBe(false);
+    expect(revokedWith()).toEqual([tokens.access, own.access]);
+  });
+
+  it("an ordinary sign-out ends only the own session", async () => {
+    const own = { access: accessToken(), refresh: refreshToken() };
+    seedSession(storage, own);
+    const client = newClient();
+
+    expect(await client.signOut()).toBe(true);
+
+    expect(revokedWith()).toEqual([own.access]);
+    expect(server.callsTo("POST", REFRESH)).toHaveLength(0);
   });
 });
 
