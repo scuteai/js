@@ -36,6 +36,7 @@ import {
   httpUrlOrUndefined,
   isBrowser,
   isMaybePhoneNumber,
+  isTokenForAnotherApp,
   isWebauthnSupported,
   refreshTokenHeaders,
 } from "./lib/helpers";
@@ -2018,7 +2019,11 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
     if (!access && error && stored.access && !this._isSessionRejected(error)) {
       access = stored.access;
     }
-    return this._signOut(access);
+    const ended = await this._signOut(access);
+    // SEC-97: signing out while signed in as a user also ends the support
+    // person's own session kept aside (it held a live refresh token).
+    await this._discardImpersonator();
+    return ended;
   }
 
   // ── Signing in as a user (support access, RB-49) ──
@@ -2370,6 +2375,12 @@ class ScuteClient extends Mixin(ScuteBaseHttp, ScuteSession) {
    * @see {@link getCurrentUser}
    */
   private async _getCurrentUser(accessToken: string) {
+    // SEC-123: another app's session (sibling apps sharing a cookie store)
+    // is not a user of this app; not sent upstream.
+    if (isTokenForAnotherApp(accessToken, this.appId)) {
+      return { data: { user: null }, error: new InvalidAuthTokenError() };
+    }
+
     const { data, error } = await this._getCurrentUserRequest(accessToken);
 
     if (error) {
