@@ -2,9 +2,12 @@
 
 export class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(["workspace", "field", "api-url"]);
-const BARE_FLAGS = new Set(["json", "help", "version"]);
-const SHORT = { "-w": "--workspace", "-h": "--help", "-v": "--version" };
+const VALUE_FLAGS = new Set([
+  "workspace", "field", "api-url", "allow", "name", "file", "kind", "username", "url", "env", "expires", "key", "user",
+  "reason", "comment", "method", "provider", "limit", "category",
+]);
+const BARE_FLAGS = new Set(["json", "help", "version", "token", "replace", "yes", "follow", "for-an-hour", "temporary", "all"]);
+const SHORT = { "-w": "--workspace", "-h": "--help", "-v": "--version", "-y": "--yes", "-f": "--follow" };
 
 // Everything after "--" is the command to run, untouched.
 export function parseArgs(argv) {
@@ -30,6 +33,12 @@ export function parseArgs(argv) {
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Variables that change how a program runs, not what it signs in with. A
+// file or an item someone else wrote never sets one (the API's VaultItem
+// refuses them too).
+const UNSAFE = /^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|GIT_SSH|GIT_SSH_COMMAND|LD_.*|DYLD_.*)$/i;
+export const isEnvName = (name) => ENV_NAME.test(name);
+export const isUnsafeEnv = (name) => UNSAFE.test(name);
 
 // "GITHUB_TOKEN=GitHub" puts the item GitHub in GITHUB_TOKEN; "GitHub" alone
 // uses the variable saved with the item.
@@ -38,7 +47,7 @@ export function parseBinding(word) {
   if (eq < 0) return { item: word, env: null };
   const env = word.slice(0, eq);
   const item = word.slice(eq + 1);
-  if (!ENV_NAME.test(env)) throw new UsageError(`"${env}" can't be a variable name`);
+  if (!isEnvName(env)) throw new UsageError(`"${env}" can't be a variable name`);
   if (!item) throw new UsageError(`${env}= needs an item after it`);
   return { item, env };
 }

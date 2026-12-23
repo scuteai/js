@@ -2,4 +2,4 @@
 "@scute/cli": minor
 ---
 
-New package: the `scute` command. `scute vault run <item> -- <command>` runs a command with a secret from the Scute vault in its environment, `scute vault get` prints one, `scute vault ls` lists what is switched on for the CLI. Signs in with an access token from Vault > CLI access.
+New package: the `scute` command. `scute login` signs a computer in from the browser. `scute env push` and `pull` move a .env file between computers. `scute vault run`, `get`, `add` and `set` use the vault, and `scute run` gives a command what the project's `scute.json` lists. `scute ssh` signs in to a server with a key from the vault, without writing it to disk. `scute helpdesk`, `approvals` and `logs` do that work from the terminal.
