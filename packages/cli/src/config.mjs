@@ -57,6 +57,27 @@ export function saveCredentials({ token, api }, env = process.env) {
 
 export const deleteCredentials = (env = process.env) => rmSync(credentialsPath(env), { force: true });
 
+// The client picked with scute use, for the sign-in saved here. A token from
+// the environment (CI) never picks up what someone chose at a keyboard.
+const choicePath = (env) => join(configDir(env), "workspace.json");
+export const usedWorkspace = (env = process.env) => (env.SCUTE_TOKEN ? undefined : readJson(choicePath(env))?.workspace);
+export function useWorkspace(workspace, env = process.env) {
+  if (!workspace) return rmSync(choicePath(env), { force: true });
+  mkdirSync(configDir(env), { recursive: true, mode: 0o700 });
+  writePrivate(choicePath(env), `${JSON.stringify({ workspace })}\n`);
+}
+
+// Names seen lately, for tab completion. Never a secret.
+const namesPath = (env) => join(configDir(env), "names.json");
+export const cachedNames = (key, env) => {
+  const c = readJson(namesPath(env))?.[key];
+  return c && Date.now() - c.at < 60_000 ? c.names : null;
+};
+export function cacheNames(key, names, env) {
+  writePrivate(namesPath(env), `${JSON.stringify({ ...readJson(namesPath(env)), [key]: { at: Date.now(), names } })}\n`);
+}
+export const forgetNames = (env = process.env) => rmSync(namesPath(env), { force: true });
+
 // Project files this person has said yes to: path -> a hash of what it asked for.
 export const trustedProject = (path, env) => readJson(trustPath(env))?.[path] ?? null;
 export function trustProject(path, hash, env) {

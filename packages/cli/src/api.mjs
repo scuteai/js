@@ -55,6 +55,7 @@ export function client({ token, api }, workspace) {
   return {
     workspace,
     whoami: () => call("GET", "/whoami"),
+    workspaces: async () => (await request(api, "GET", "/workspaces", { token })).json,
     signOut: () => call("DELETE", "/token"),
     items: () => call("GET", "/vault/items"),
     read: (item, command) => call("POST", "/vault/items/read", { body: { item, command } }),

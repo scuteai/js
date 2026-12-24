@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { UsageError, isEnvName, isUnsafeEnv, parseBinding } from "./args.mjs";
-import { trustProject, trustedProject } from "./config.mjs";
+import { trustProject, trustedProject, usedWorkspace } from "./config.mjs";
 import { parseDotenv } from "./dotenv.mjs";
 import { clean, confirm, note } from "./io.mjs";
 
@@ -101,7 +101,7 @@ export async function runProject(connect, flags, command) {
   const project = findProject();
   if (!project) throw new UsageError(`No ${PROJECT_FILE} here. Make one: scute init GITHUB_TOKEN=GitHub`);
   if (!bindingsOf(project).length) throw new UsageError(`${project.path} lists nothing to use`);
-  const workspace = flags.workspace ?? project.workspace;
+  const workspace = flags.workspace ?? project.workspace ?? usedWorkspace();
   await trusted(project, workspace, flags.yes);
   return start(command, await collect(connect(workspace), bindingsOf(project), basename(command[0])));
 }
@@ -117,7 +117,7 @@ export function initProject(words, flags) {
     if (isUnsafeEnv(env)) throw new UsageError(`"${env}" can't be a variable here`);
     secrets[env] = item;
   }
-  const next = { workspace: flags.workspace ?? now.workspace, env: flags.env ?? now.env, secrets };
+  const next = { workspace: flags.workspace ?? now.workspace ?? usedWorkspace(), env: flags.env ?? now.env, secrets };
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
   return path;
 }

@@ -4,9 +4,9 @@ export class UsageError extends Error {}
 
 const VALUE_FLAGS = new Set([
   "workspace", "field", "api-url", "allow", "name", "file", "kind", "username", "url", "env", "expires", "key", "user",
-  "reason", "comment", "method", "provider", "limit", "category",
+  "reason", "comment", "method", "provider", "limit", "category", "length",
 ]);
-const BARE_FLAGS = new Set(["json", "help", "version", "token", "replace", "yes", "follow", "for-an-hour", "temporary", "all"]);
+const BARE_FLAGS = new Set(["json", "help", "version", "token", "replace", "yes", "follow", "for-an-hour", "temporary", "all", "copy", "clear", "no-symbols"]);
 const SHORT = { "-w": "--workspace", "-h": "--help", "-v": "--version", "-y": "--yes", "-f": "--follow" };
 
 // Everything after "--" is the command to run, untouched.

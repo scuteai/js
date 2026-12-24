@@ -7,28 +7,35 @@ import { hostname } from "node:os";
 import { basename } from "node:path";
 import { UsageError, parseArgs, parseBinding } from "./args.mjs";
 import { ApiError, client, pollSignIn, startSignIn } from "./api.mjs";
-import { DEFAULT_API, apiUrl, deleteCredentials, readCredentials, saveCredentials } from "./config.mjs";
+import { copySecret } from "./clipboard.mjs";
+import { complete, completion } from "./completion.mjs";
+import { DEFAULT_API, apiUrl, deleteCredentials, forgetNames, readCredentials, saveCredentials, useWorkspace, usedWorkspace } from "./config.mjs";
 import { env } from "./envfile.mjs";
 import { approvals, helpdesk, logs } from "./helpdesk.mjs";
 import { clean, interactive, note, openBrowser, print, readSecret, sleep, table } from "./io.mjs";
+import { password } from "./password.mjs";
 import { PROJECT_FILE, collect, initProject, runProject, start } from "./run.mjs";
 import { ssh } from "./ssh.mjs";
+import { use } from "./use.mjs";
 
 const HELP = `
   Sign in
     scute login                          Approve this computer in your browser
     scute login --token                  Paste an access token instead
     scute logout | scute whoami
+    scute use [client]                   Work in a client from now on
 
   Vault
     scute vault ls                       What you can use here
-    scute vault get <item>               Print one secret
+    scute vault get <item> [--copy]      Print one secret, or copy it for 30 seconds
     scute vault add <name>               Save one: typed, piped in, or --file <path>
     scute vault set <name>               Replace the secret of one
+    scute vault generate <name>          Make a strong password and save it
     scute vault run <item...> -- <cmd>   Run a command with secrets in its environment
 
   Projects
     scute env push | pull | diff [file]  Move a .env file between computers
+    scute env push | pull --all          Every .env file in the repository
     scute init VAR=<item>...             List what this project needs, in ${PROJECT_FILE}
     scute run -- <cmd>                   Run a command with them
 
@@ -47,10 +54,20 @@ const HELP = `
       --json                 For ls, whoami, find, approvals and logs
   scute <command> --help     Its options
 
+  Tab completion: scute completion
   In CI, set SCUTE_TOKEN instead of signing in.
 `;
 
 const MORE = {
+  use: `
+  scute use            The clients you can work in, and the one you are in
+  scute use <client>   Work in it until you change it, instead of -w each time
+  scute use --clear    Back to your own workspace
+    -w and a project's own workspace win over it.
+`,
+  completion: `
+  scute completion zsh|bash|fish   The script for your shell. Without one: how to turn it on
+`,
   login: `
   scute login [--allow <what>] [--name <computer>] [--api-url <url>]
     --allow   What this computer asks to do, separated by commas:
@@ -59,10 +76,12 @@ const MORE = {
     --token   Paste an access token made in Vault > CLI access
 `,
   vault: `
-  scute vault get <item> [--field username|url|env_name]
+  scute vault get <item> [--copy] [--field username|url|env_name]
   scute vault add <name> [--kind token|login|ssh_key|env|note] [--file <path>]
                          [--username <name>] [--url <address>] [--env <VARIABLE>] [--expires 2027-01-31]
   scute vault set <name> [--file <path>] [--expires <date>]
+  scute vault generate <name> [--length 24] [--no-symbols] [--copy] [--replace]
+                              [--username <name>] [--url <address>] [--env <VARIABLE>]
   scute vault run <item...> -- <command>
     <item> is a name or id. VAR=<item> picks the variable, else the one saved with it:
       scute vault run GitHub -- gh repo list
@@ -72,6 +91,8 @@ const MORE = {
   scute env push [file] [--name <item>]   Save .env in the vault
   scute env pull [file] [--name <item>]   Write it here, readable only by you
   scute env diff [file] [--name <item>]   What differs, by name, never the values
+  scute env push --all                    Every .env file in the repository, but those committed to git
+  scute env pull --all                    Each back in its own folder
     The name is the repository's and the file's, so it is the same on every computer.
 `,
   init: `
@@ -105,7 +126,7 @@ const MORE = {
 function connect(workspace) {
   const saved = readCredentials();
   if (!saved) throw new UsageError("Not signed in. Run: scute login");
-  return client(saved, workspace);
+  return client(saved, workspace ?? usedWorkspace());
 }
 
 // ---- Signing in ------------------------------------------------------------------
@@ -144,6 +165,9 @@ async function login(flags) {
   if (!token.startsWith("scli_")) throw new UsageError("That isn't a Scute CLI access token. They start with scli_ and are made in Vault > CLI access.");
   const me = await client({ token, api }).whoami();
   const path = saveCredentials({ token, api });
+  // Picked under another sign-in, which may not reach the same clients.
+  useWorkspace(null);
+  forgetNames();
   print(`Signed in as ${clean(me.person)} in ${clean(me.workspace.name)}, until ${me.expires_at.slice(0, 10)}.`);
   note(`Allowed: ${me.scopes.join(", ")}. Saved in ${path}`);
   if (process.env.SCUTE_TOKEN) note("SCUTE_TOKEN is set, and is used instead of it.");
@@ -161,6 +185,8 @@ async function logout() {
     revoked = e.status === 401;
   }
   deleteCredentials();
+  useWorkspace(null);
+  forgetNames();
   print(revoked ? "Signed out." : "Signed out on this computer, but Scute couldn't be told. Revoke it in Vault > CLI access.");
 }
 
@@ -169,6 +195,7 @@ async function whoami(flags) {
   if (flags.json) return print(JSON.stringify(me, null, 2));
   print(`${clean(me.person)} in ${clean(me.workspace.name)} (${me.workspace.slug})`);
   print(`"${clean(me.token)}", until ${me.expires_at.slice(0, 10)}. Allowed: ${me.scopes.join(", ")}`);
+  if (usedWorkspace()) print(`Working in ${clean(usedWorkspace())}. Back to your own: scute use --clear`);
 }
 
 // ---- Vault -------------------------------------------------------------------------
@@ -180,6 +207,8 @@ async function list(flags) {
   table(["NAME", "KIND", "VARIABLE", "USERNAME"], items.map((i) => [i.name, i.kind, i.env_name, i.username]));
 }
 
+const copied = (text) => note(`Copied. It leaves the clipboard in ${copySecret(text)} seconds.`);
+
 const FIELDS = ["secret", "username", "url", "env_name"];
 async function get(words, flags) {
   if (words.length !== 1) throw new UsageError("Name one item: scute vault get <item>");
@@ -187,6 +216,7 @@ async function get(words, flags) {
   if (!FIELDS.includes(field)) throw new UsageError(`--field is one of ${FIELDS.join(", ")}`);
   const value = (await connect(flags.workspace).read(words[0], "scute vault get"))[field];
   if (value === undefined) throw new UsageError(`${words[0]} has no ${field}`);
+  if (flags.copy) return copied(value);
   // Exactly the secret when it goes to a file or a pipe.
   process.stdout.write(process.stdout.isTTY && !value.endsWith("\n") ? `${value}\n` : value);
 }
@@ -212,7 +242,21 @@ async function save(words, flags, replace) {
     name: words[0], secret, kind: replace ? flags.kind : kind, username: flags.username, url: flags.url, env_name: flags.env,
     expires_at: flags.expires ? `${flags.expires}T23:59:59Z` : undefined, replace,
   });
+  forgetNames();
   print(replace ? `${clean(saved.name)} has the new secret.` : `${clean(saved.name)} is in the vault, and you can use it from the CLI.`);
+}
+
+async function generate(words, flags) {
+  if (words.length !== 1) throw new UsageError('Name it: scute vault generate "Office Wi-Fi"');
+  const length = flags.length ? Number(flags.length) : 24;
+  if (!Number.isInteger(length) || length < 12 || length > 128) throw new UsageError("--length is 12 to 128");
+  const secret = password(length, !flags["no-symbols"]);
+  const replace = Boolean(flags.replace);
+  const saved = await connect(flags.workspace).save({ name: words[0], secret, kind: replace ? undefined : "login", username: flags.username, url: flags.url, env_name: flags.env, replace });
+  forgetNames();
+  print(`${clean(saved.name)} has a new password of ${length} characters, saved in the vault.`);
+  if (flags.copy) copied(secret);
+  else note(`Get it: scute vault get "${words[0]}" --copy`);
 }
 
 async function vaultRun(words, flags, command) {
@@ -226,6 +270,8 @@ async function vaultRun(words, flags, command) {
 
 // Answers an exit code for the commands that run another one.
 async function main(argv) {
+  // Asked by the shell on Tab: it never says anything but words.
+  if (argv[0] === "__complete") return print((await complete(argv.slice(argv[1] === "--" ? 2 : 1)).catch(() => [])).join("\n"));
   const { words, flags, command } = parseArgs(argv);
   if (flags.version) return print(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")).version);
   const [top, sub, ...rest] = words;
@@ -242,9 +288,12 @@ async function main(argv) {
         case "get": return get(rest, flags);
         case "add": return save(rest, flags, Boolean(flags.replace));
         case "set": return save(rest, flags, true);
+        case "generate": return generate(rest, flags);
         case "run": return vaultRun(rest, flags, command);
       }
       break;
+    case "use": return use(after, flags);
+    case "completion": return completion(sub);
     case "env": return env(sub, rest, flags, connect);
     case "init": return print(`Wrote ${initProject(after, flags)}. It names items, not secrets, so commit it. Then: scute run -- <command>`);
     case "run": return runProject(connect, flags, command);

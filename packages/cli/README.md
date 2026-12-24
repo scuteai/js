@@ -16,6 +16,8 @@ scute env push     # here
 scute env pull     # there, in the same repository
 ```
 
+`--all` does every `.env` file in the repository, each back in its own folder. Ones committed to git and examples are left out.
+
 The item is named after the repository and the file, so both computers find the same one. `pull` writes the file readable only by you. Before either replaces something, it lists the names that change, never the values, and asks. `scute env diff` only compares.
 
 ## Use the vault
@@ -27,9 +29,26 @@ scute vault run AWS_SECRET_ACCESS_KEY="AWS deploy" NPM_TOKEN=npm -- ./release.sh
 scute vault get GitHub | gh auth login --with-token
 scute vault add GitHub --env GITHUB_TOKEN
 scute vault set GitHub
+scute vault generate "Office Wi-Fi" --copy
 ```
 
-`run` starts the command with the secret in its environment, in the variable saved with the item or the one you name. An item made elsewhere can be used here once **Use from the CLI** is on for it in the vault. `add` and `set` take the secret typed unseen, piped in, or from `--file`.
+`run` starts the command with the secret in its environment, in the variable saved with the item or the one you name. An item made elsewhere can be used here once **Use from the CLI** is on for it in the vault. `add` and `set` take the secret typed unseen, piped in, or from `--file`. `generate` makes a strong password. `--copy`, also on `get`, puts the secret on the clipboard for 30 seconds instead of printing it.
+
+## Work in one client
+
+```sh
+scute use            # which you can work in
+scute use contoso    # from now on, instead of -w contoso
+scute use --clear
+```
+
+## Tab completion
+
+Add to `~/.zshrc` (or `~/.bashrc`, with `bash`):
+
+```sh
+eval "$(scute completion zsh)"
+```
 
 ## List what a project needs
 
