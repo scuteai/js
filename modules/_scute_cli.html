@@ -1,0 +1,121 @@
+<!DOCTYPE html><html class="default" lang="en"><head><meta charSet="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>@scute/cli | Scute</title><meta name="description" content="Documentation for Scute"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/search.js" id="tsd-search-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os"</script><header class="tsd-page-toolbar">
+<div class="tsd-toolbar-contents container">
+<div class="table-cell" id="tsd-search" data-base="..">
+<div class="field"><label for="tsd-search-field" class="tsd-widget tsd-toolbar-icon search no-caption"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M15.7824 13.833L12.6666 10.7177C12.5259 10.5771 12.3353 10.499 12.1353 10.499H11.6259C12.4884 9.39596 13.001 8.00859 13.001 6.49937C13.001 2.90909 10.0914 0 6.50048 0C2.90959 0 0 2.90909 0 6.49937C0 10.0896 2.90959 12.9987 6.50048 12.9987C8.00996 12.9987 9.39756 12.4863 10.5008 11.6239V12.1332C10.5008 12.3332 10.5789 12.5238 10.7195 12.6644L13.8354 15.7797C14.1292 16.0734 14.6042 16.0734 14.8948 15.7797L15.7793 14.8954C16.0731 14.6017 16.0731 14.1267 15.7824 13.833ZM6.50048 10.499C4.29094 10.499 2.50018 8.71165 2.50018 6.49937C2.50018 4.29021 4.28781 2.49976 6.50048 2.49976C8.71001 2.49976 10.5008 4.28708 10.5008 6.49937C10.5008 8.70852 8.71314 10.499 6.50048 10.499Z" fill="var(--color-text)"></path></svg></label><input type="text" id="tsd-search-field" aria-label="Search"/></div>
+<div class="field">
+<div id="tsd-toolbar-links"></div></div>
+<ul class="results">
+<li class="state loading">Preparing search index...</li>
+<li class="state failure">The search index is not available</li></ul><a href="../index.html" class="title">Scute</a></div>
+<div class="table-cell" id="tsd-widgets"><a href="#" class="tsd-widget tsd-toolbar-icon menu no-caption" data-toggle="menu" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1" y="3" width="14" height="2" fill="var(--color-text)"></rect><rect x="1" y="7" width="14" height="2" fill="var(--color-text)"></rect><rect x="1" y="11" width="14" height="2" fill="var(--color-text)"></rect></svg></a></div></div></header>
+<div class="container container-main">
+<div class="col-content">
+<div class="tsd-page-title">
+<ul class="tsd-breadcrumb">
+<li><a href="../index.html">Scute</a></li>
+<li><a href="_scute_cli.html">@scute/cli</a></li></ul>
+<h1>Module @scute/cli</h1></div>
+<section class="tsd-panel tsd-typography"><a id="md:scutecli" class="tsd-anchor"></a><h1><a href="#md:scutecli">@scute/cli</a></h1><p>Scute from the command line: move secrets between computers, use them in commands, sign in to servers, and do helpdesk work.</p>
+<pre><code class="language-sh"><span class="hl-3">npm</span><span class="hl-0"> </span><span class="hl-4">install</span><span class="hl-0"> </span><span class="hl-5">-g</span><span class="hl-0"> </span><span class="hl-4">@scute/cli</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">login</span>
+</code><button>Copy</button></pre>
+<p><code>scute login</code> shows a code. Type it in the dashboard under <strong>Vault &gt; CLI access</strong> and choose what this computer may do. In CI, create a token there and set it as <code>SCUTE_TOKEN</code>.</p>
+<a id="md:move-a-env-file-to-another-computer" class="tsd-anchor"></a><h2><a href="#md:move-a-env-file-to-another-computer">Move a .env file to another computer</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">env</span><span class="hl-0"> </span><span class="hl-4">push</span><span class="hl-0">     </span><span class="hl-6"># here</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">env</span><span class="hl-0"> </span><span class="hl-4">pull</span><span class="hl-0">     </span><span class="hl-6"># there, in the same repository</span>
+</code><button>Copy</button></pre>
+<p><code>--all</code> does every <code>.env</code> file in the repository, each back in its own folder. Ones committed to git and examples are left out.</p>
+<p>The item is named after the repository and the file, so both computers find the same one. <code>pull</code> writes the file readable only by you. Before either replaces something, it lists the names that change, never the values, and asks. <code>scute env diff</code> only compares.</p>
+<a id="md:use-the-vault" class="tsd-anchor"></a><h2><a href="#md:use-the-vault">Use the vault</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">ls</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">run</span><span class="hl-0"> </span><span class="hl-4">GitHub</span><span class="hl-0"> </span><span class="hl-5">--</span><span class="hl-0"> </span><span class="hl-4">gh</span><span class="hl-0"> </span><span class="hl-4">repo</span><span class="hl-0"> </span><span class="hl-4">list</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">run</span><span class="hl-0"> </span><span class="hl-4">AWS_SECRET_ACCESS_KEY=&quot;AWS deploy&quot;</span><span class="hl-0"> </span><span class="hl-4">NPM_TOKEN=npm</span><span class="hl-0"> </span><span class="hl-5">--</span><span class="hl-0"> </span><span class="hl-4">./release.sh</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">get</span><span class="hl-0"> </span><span class="hl-4">GitHub</span><span class="hl-0"> | </span><span class="hl-3">gh</span><span class="hl-0"> </span><span class="hl-4">auth</span><span class="hl-0"> </span><span class="hl-4">login</span><span class="hl-0"> </span><span class="hl-5">--with-token</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">add</span><span class="hl-0"> </span><span class="hl-4">GitHub</span><span class="hl-0"> </span><span class="hl-5">--env</span><span class="hl-0"> </span><span class="hl-4">GITHUB_TOKEN</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">set</span><span class="hl-0"> </span><span class="hl-4">GitHub</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">generate</span><span class="hl-0"> </span><span class="hl-4">&quot;Office Wi-Fi&quot;</span><span class="hl-0"> </span><span class="hl-5">--copy</span>
+</code><button>Copy</button></pre>
+<p><code>run</code> starts the command with the secret in its environment, in the variable saved with the item or the one you name. An item made elsewhere can be used here once <strong>Use from the CLI</strong> is on for it in the vault. <code>add</code> and <code>set</code> take the secret typed unseen, piped in, or from <code>--file</code>. <code>generate</code> makes a strong password. <code>--copy</code>, also on <code>get</code>, puts the secret on the clipboard for 30 seconds instead of printing it.</p>
+<a id="md:work-in-one-client" class="tsd-anchor"></a><h2><a href="#md:work-in-one-client">Work in one client</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">use</span><span class="hl-0">            </span><span class="hl-6"># which you can work in</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">use</span><span class="hl-0"> </span><span class="hl-4">contoso</span><span class="hl-0">    </span><span class="hl-6"># from now on, instead of -w contoso</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">use</span><span class="hl-0"> </span><span class="hl-5">--clear</span>
+</code><button>Copy</button></pre>
+<a id="md:tab-completion" class="tsd-anchor"></a><h2><a href="#md:tab-completion">Tab completion</a></h2><p>Add to <code>~/.zshrc</code> (or <code>~/.bashrc</code>, with <code>bash</code>):</p>
+<pre><code class="language-sh"><span class="hl-3">eval</span><span class="hl-0"> </span><span class="hl-4">&quot;$(</span><span class="hl-3">scute</span><span class="hl-4"> completion zsh)&quot;</span>
+</code><button>Copy</button></pre>
+<a id="md:list-what-a-project-needs" class="tsd-anchor"></a><h2><a href="#md:list-what-a-project-needs">List what a project needs</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">init</span><span class="hl-0"> </span><span class="hl-4">GITHUB_TOKEN=GitHub</span><span class="hl-0"> </span><span class="hl-5">--env</span><span class="hl-0"> </span><span class="hl-4">store/.env</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">run</span><span class="hl-0"> </span><span class="hl-5">--</span><span class="hl-0"> </span><span class="hl-4">npm</span><span class="hl-0"> </span><span class="hl-4">start</span>
+</code><button>Copy</button></pre>
+<p><code>init</code> writes <code>scute.json</code>. It holds the names of items, not secrets, so commit it. The first <code>scute run</code> in a project shows what it asks for and asks you, and does so again when that changes, because the file comes with the code.</p>
+<a id="md:sign-in-to-a-server" class="tsd-anchor"></a><h2><a href="#md:sign-in-to-a-server">Sign in to a server</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">vault</span><span class="hl-0"> </span><span class="hl-4">add</span><span class="hl-0"> </span><span class="hl-4">&quot;Office router&quot;</span><span class="hl-0"> </span><span class="hl-5">--file</span><span class="hl-0"> </span><span class="hl-4">~/.ssh/router</span><span class="hl-0"> </span><span class="hl-5">--username</span><span class="hl-0"> </span><span class="hl-4">admin</span><span class="hl-0"> </span><span class="hl-5">--url</span><span class="hl-0"> </span><span class="hl-7">10.0</span><span class="hl-4">.0.1</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">ssh</span><span class="hl-0"> </span><span class="hl-4">&quot;Office router&quot;</span>
+</code><button>Copy</button></pre>
+<p>The key goes into an ssh-agent that lives for the one connection. It is never written to disk. Mac and Linux.</p>
+<a id="md:helpdesk-approvals-logs" class="tsd-anchor"></a><h2><a href="#md:helpdesk-approvals-logs">Helpdesk, approvals, logs</a></h2><pre><code class="language-sh"><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">helpdesk</span><span class="hl-0"> </span><span class="hl-4">find</span><span class="hl-0"> </span><span class="hl-4">pat</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">verify</span><span class="hl-0"> </span><span class="hl-4">pat@contoso.com</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">helpdesk</span><span class="hl-0"> </span><span class="hl-4">unlock</span><span class="hl-0"> </span><span class="hl-4">pat@contoso.com</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">approvals</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">approvals</span><span class="hl-0"> </span><span class="hl-4">approve</span><span class="hl-0"> </span><span class="hl-7">3</span><span class="hl-4">f2a91c0</span><br/><span class="hl-3">scute</span><span class="hl-0"> </span><span class="hl-4">logs</span><span class="hl-0"> </span><span class="hl-5">--follow</span>
+</code><button>Copy</button></pre>
+<p>These need more than a computer normally gets: <code>scute login --allow helpdesk,approvals</code>. An action that takes a verification or an approval asks for it and goes on once it is there.</p>
+<a id="md:what-a-computer-can-do" class="tsd-anchor"></a><h2><a href="#md:what-a-computer-can-do">What a computer can do</a></h2><p>It acts as the person who approved it, in that workspace and the clients under it (<code>-w &lt;client&gt;</code>), within what they ticked. Each read of an item is in the audit log. It stops when it expires, on <code>scute logout</code>, when it is revoked in the dashboard, or when the person leaves.</p>
+<p>Where a workspace requires an approval or a technician&#39;s verification to see a password, the vault commands are refused: check the item out in the dashboard. The same goes for approving where approvers have to verify themselves.</p>
+<a id="md:settings" class="tsd-anchor"></a><h2><a href="#md:settings">Settings</a></h2><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>SCUTE_TOKEN</code></td>
+<td>Access token, instead of <code>scute login</code></td>
+</tr>
+<tr>
+<td><code>SCUTE_BASE_URL</code></td>
+<td>API address, <code>https://api.scute.io</code> by default</td>
+</tr>
+<tr>
+<td><code>SCUTE_CONFIG_DIR</code></td>
+<td>Where the sign-in is saved, <code>~/.config/scute</code> by default</td>
+</tr>
+<tr>
+<td><code>SCUTE_NO_BROWSER</code></td>
+<td>Don&#39;t open the browser on <code>scute login</code></td>
+</tr>
+</tbody></table>
+<p>Exit codes: <code>run</code> and <code>ssh</code> return the command&#39;s own. Otherwise 1 when Scute refuses, 2 when the command line is wrong or you say no.</p>
+</section></div>
+<div class="col-sidebar">
+<div class="page-menu">
+<div class="tsd-navigation settings">
+<details class="tsd-index-accordion"><summary class="tsd-accordion-summary">
+<h3><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4.93896 8.531L12 15.591L19.061 8.531L16.939 6.409L12 11.349L7.06098 6.409L4.93896 8.531Z" fill="var(--color-text)" id="icon-chevronDown"></path></svg>Settings</h3></summary>
+<div class="tsd-accordion-details">
+<div class="tsd-filter-visibility">
+<h4 class="uppercase">Member Visibility</h4><form>
+<ul id="tsd-filter-options">
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-protected" name="protected"/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>Protected</span></label></li>
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-private" name="private"/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>Private</span></label></li>
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-inherited" name="inherited" checked/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>Inherited</span></label></li>
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-external" name="external"/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>External</span></label></li></ul></form></div>
+<div class="tsd-theme-toggle">
+<h4 class="uppercase">Theme</h4><select id="tsd-theme"><option value="os">OS</option><option value="light">Light</option><option value="dark">Dark</option></select></div></div></details></div>
+<details open class="tsd-index-accordion tsd-page-navigation"><summary class="tsd-accordion-summary">
+<h3><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><use href="#icon-chevronDown"></use></svg>On This Page</h3></summary>
+<div class="tsd-accordion-details">
+<ul>
+<li>
+<ul>
+<li><a href="#md:scutecli"><span>@scute/cli</span></a></li>
+<li>
+<ul>
+<li><a href="#md:move-a-env-file-to-another-computer"><span>Move a .env file to another computer</span></a></li>
+<li><a href="#md:use-the-vault"><span>Use the vault</span></a></li>
+<li><a href="#md:work-in-one-client"><span>Work in one client</span></a></li>
+<li><a href="#md:tab-completion"><span>Tab completion</span></a></li>
+<li><a href="#md:list-what-a-project-needs"><span>List what a project needs</span></a></li>
+<li><a href="#md:sign-in-to-a-server"><span>Sign in to a server</span></a></li>
+<li><a href="#md:helpdesk-approvals-logs"><span>Helpdesk, approvals, logs</span></a></li>
+<li><a href="#md:what-a-computer-can-do"><span>What a computer can do</span></a></li>
+<li><a href="#md:settings"><span>Settings</span></a></li></ul></li></ul></li></ul></div></details></div>
+<div class="site-menu">
+<nav class="tsd-navigation"><a href="../index.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><g id="icon-4"><rect fill="var(--color-icon-background)" stroke="var(--color-ts-namespace)" stroke-width="1.5" x="1" y="1" width="22" height="22" rx="6"></rect><path d="M9.33 16V7.24H10.77L13.446 14.74C13.43 14.54 13.41 14.296 13.386 14.008C13.37 13.712 13.354 13.404 13.338 13.084C13.33 12.756 13.326 12.448 13.326 12.16V7.24H14.37V16H12.93L10.266 8.5C10.282 8.692 10.298 8.936 10.314 9.232C10.33 9.52 10.342 9.828 10.35 10.156C10.366 10.476 10.374 10.784 10.374 11.08V16H9.33Z" fill="var(--color-text)"></path></g></svg><span>Scute</span></a>
+<ul class="tsd-small-nested-navigation">
+<li><a href="_scute_cli.html" class="current"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/cli</span></a></li>
+<li><a href="create_scute_app.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>create-<wbr/>scute-<wbr/>app</span></a></li>
+<li><a href="_scute_eslint_config.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/eslint-<wbr/>config</span></a></li>
+<li><a href="_scute_harness.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/harness</span></a></li>
+<li><a href="_scute_live_tests.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/live-<wbr/>tests</span></a></li>
+<li><a href="_scute_mcp_gateway.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/mcp-<wbr/>gateway</span></a></li>
+<li><a href="_scute_tsconfig.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/tsconfig</span></a></li>
+<li><a href="_scute_sdk_e2e.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/sdk-<wbr/>e2e</span></a></li>
+<li><a href="_scute_js_core.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/js-<wbr/>core -<wbr/> v0.10.0-<wbr/>next.6</span></a></li>
+<li><a href="_scute_nextjs_handlers.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/nextjs-<wbr/>handlers -<wbr/> v0.9.0-<wbr/>next.7</span></a></li>
+<li><a href="_scute_react_hooks.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/react-<wbr/>hooks -<wbr/> v0.9.0-<wbr/>next.6</span></a></li>
+<li><a href="_scute_auth_ui_react.html"><svg class="tsd-kind-icon" viewBox="0 0 24 24"><use href="#icon-4"></use></svg><span>@scute/auth-<wbr/>ui-<wbr/>react</span></a></li></ul></nav></div></div></div>
+<div class="tsd-generator">
+<p>Generated using <a href="https://typedoc.org/" target="_blank">TypeDoc</a></p></div>
+<div class="overlay"></div></body></html>
