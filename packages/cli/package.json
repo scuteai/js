@@ -1,0 +1,33 @@
+{
+  "name": "@scute/cli",
+  "version": "0.0.0",
+  "description": "Scute from the command line: move secrets between computers, use them in commands, sign in to servers, and do helpdesk work.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "scute": "src/index.mjs"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scuteai/js.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "scute",
+    "vault",
+    "secrets",
+    "cli"
+  ]
+}
