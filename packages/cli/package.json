@@ -1,6 +1,6 @@
 {
   "name": "@scute/cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Scute from the command line: move secrets between computers, use them in commands, sign in to servers, and do helpdesk work.",
   "license": "MIT",
   "type": "module",
