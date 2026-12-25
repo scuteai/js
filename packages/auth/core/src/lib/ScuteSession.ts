@@ -13,6 +13,7 @@ import {
   Deferred,
   getLocalStorage,
   isBrowser,
+  isTokenForAnotherApp,
   jwtDecode,
 } from "./helpers";
 import { UniqueIdentifier } from "./types/general";
@@ -347,17 +348,22 @@ export abstract class ScuteSession {
    * @internal
    */
   protected async initialSessionState(): Promise<Session> {
-    const access = await this._readNamespaced("access", {
+    const storedAccess = await this._readNamespaced("access", {
       sameSite: "lax",
       httpOnly: false,
       path: "/",
     });
-    const refresh =
+    const storedRefresh =
       (await this._readNamespaced("refresh", {
         sameSite: "lax",
         httpOnly: !isBrowser() ? true : false,
         path: "/",
       })) ?? undefined;
+
+    // SEC-123: a token another app issued is no session of this app (a
+    // cookie store shared by sibling apps on one domain): signed out.
+    const access = isTokenForAnotherApp(storedAccess, this.appId) ? null : storedAccess;
+    const refresh = isTokenForAnotherApp(storedRefresh, this.appId) ? undefined : storedRefresh;
 
     const decodedAccess = access ? decodeAccessToken(access) : undefined;
     const decodedRefresh = refresh ? decodeRefreshToken(refresh) : undefined;
@@ -462,7 +468,13 @@ export abstract class ScuteSession {
       ? decodeAccessToken(payload.access)
       : null;
 
-    if (!payload || !payload.access || !decodedAccess) {
+    if (
+      !payload ||
+      !payload.access ||
+      !decodedAccess ||
+      // SEC-123: a session of another app is not kept as this app's.
+      isTokenForAnotherApp(payload.access, this.appId)
+    ) {
       await this.removeSession();
 
       return unAuthenticatedState();
@@ -543,6 +555,49 @@ export abstract class ScuteSession {
   }
 
   /**
+   * SEC-97: drop the support person's own session that was kept aside while
+   * signed in as a user (`sct_impersonator__<appId>`), and end it on the
+   * server. For a sign-out or an ended session; stopImpersonating() is the
+   * only path that brings it back. Never throws.
+   * @internal
+   */
+  protected async _discardImpersonator(): Promise<void> {
+    const key = this._scopedKey("impersonator");
+    let raw: string | null = null;
+    try {
+      raw = await this.scuteStorage.getItem(key);
+      if (!raw) return;
+      await this.scuteStorage.removeItem(key, {
+        sameSite: "lax",
+        httpOnly: !isBrowser(),
+        path: "/",
+      } as any);
+    } catch {
+      return;
+    }
+
+    try {
+      const kept = JSON.parse(raw) as { access?: string | null; refresh?: string | null } | null;
+      let access = kept?.access ?? null;
+      const decoded = access ? decodeAccessToken(access) : null;
+      if ((!decoded || decoded.expiresAt.getTime() <= Date.now()) && kept?.refresh) {
+        // The kept access token ran out: a fresh one to end the session with.
+        const { data } = isBrowser()
+          ? await this._refreshRequest(kept.refresh)
+          : await this.admin.refresh(kept.refresh);
+        access = data?.access ?? null;
+      } else if (!decoded) {
+        access = null;
+      }
+      if (access) {
+        await this.admin.signOut(access);
+      }
+    } catch {
+      /* the key is gone; ending it on the server is best effort */
+    }
+  }
+
+  /**
    * Expire the current sesion.
    * @internal
    */
@@ -562,6 +617,7 @@ export abstract class ScuteSession {
         );
 
         await this.removeSession();
+        await this._discardImpersonator();
 
         return unauthenticatedSession;
       },
@@ -806,6 +862,9 @@ export abstract class ScuteSession {
         const ended = unAuthenticatedState();
         this.emitAuthChangeEvent(AUTH_CHANGE_EVENTS.SIGNED_OUT, ended);
         await this._signOut(session.access);
+        // A session as a user ends here too (it has no refresh token): the
+        // support person's own session kept aside does not outlive it.
+        await this._discardImpersonator();
         session = ended;
       }
     }

@@ -1,0 +1,157 @@
+/**
+ * SEC-123: a session token names the app that issued it (`aid`, the app's
+ * public id). The client does not take another app's token as a session of
+ * its own app, e.g. when sibling apps on one domain share a cookie store.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createClient } from "../ScuteClient";
+import { InvalidAuthTokenError } from "../lib/errors";
+import { isTokenForAnotherApp } from "../lib/helpers";
+import {
+  accessToken,
+  APP_ID,
+  AUTH_PREFIX,
+  BASE_URL,
+  createServer,
+  installBrowser,
+  KEYS,
+  MemoryAdapter,
+  quietPreferences,
+  refreshToken,
+  seedSession,
+  userFixture,
+  type TestServer,
+} from "./harness";
+
+const CURRENT_USER = `${AUTH_PREFIX}/current_user`;
+const REFRESH = `${AUTH_PREFIX}/tokens/refresh`;
+const OTHER_APP = "app_sibling";
+
+let server: TestServer;
+let storage: MemoryAdapter;
+
+beforeEach(() => {
+  server = createServer();
+  server.on("GET", CURRENT_USER, { body: { user: userFixture() } });
+  server.on("DELETE", CURRENT_USER, { status: 200, body: {} });
+  storage = new MemoryAdapter();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const newClient = (appId: string = APP_ID) =>
+  createClient({
+    appId,
+    baseUrl: BASE_URL,
+    preferences: { ...quietPreferences, sessionStorageAdapter: storage as any },
+  } as any);
+
+describe("isTokenForAnotherApp", () => {
+  it("compares the token's aid with a public app id", () => {
+    expect(isTokenForAnotherApp(accessToken({ aid: OTHER_APP }), APP_ID)).toBe(true);
+    expect(isTokenForAnotherApp(accessToken({ aid: APP_ID }), APP_ID)).toBe(false);
+  });
+
+  it("does not judge what it cannot compare", () => {
+    // No aid claim.
+    expect(isTokenForAnotherApp(accessToken(), APP_ID)).toBe(false);
+    // Client configured with the app's internal id: the token's public id
+    // can't be matched to it here (the API checks it).
+    expect(isTokenForAnotherApp(accessToken({ aid: OTHER_APP }), "b1ee4f8f-0000-4000-8000-000000000000")).toBe(false);
+    expect(isTokenForAnotherApp(accessToken({ aid: 42 }), APP_ID)).toBe(false);
+    expect(isTokenForAnotherApp("not.a.jwt", APP_ID)).toBe(false);
+    expect(isTokenForAnotherApp(null, APP_ID)).toBe(false);
+  });
+});
+
+describe("a stored session of another app", () => {
+  it("is no session: signed out, the token is never sent", async () => {
+    const foreign = accessToken({ aid: OTHER_APP });
+    seedSession(storage, { access: foreign, refresh: refreshToken({ aid: OTHER_APP }) });
+    const client = newClient();
+
+    const { data } = await client.getSession();
+
+    expect(data.session?.status).toBe("unauthenticated");
+    expect(data.user).toBeNull();
+    expect(server.callsTo("POST", REFRESH)).toHaveLength(0);
+    const sent = server.calls.map((c) => c.headers["x-authorization"]);
+    expect(sent).not.toContain(foreign);
+    const { error } = await client.getAuthToken();
+    expect(error).toBeInstanceOf(InvalidAuthTokenError);
+  });
+
+  it("is no session in a browser either", async () => {
+    installBrowser();
+    seedSession(storage, { access: accessToken({ aid: OTHER_APP }) });
+    const client = newClient();
+
+    const { data } = await client.getSession();
+
+    expect(data.session?.status).toBe("unauthenticated");
+    expect(server.callsTo("GET", CURRENT_USER)).toHaveLength(0);
+  });
+
+  it("a refresh that answers with another app's tokens leaves no session", async () => {
+    server.on("POST", REFRESH, {
+      body: { access: accessToken({ aid: OTHER_APP }), refresh: refreshToken({ aid: OTHER_APP }), access_expires_at: "" },
+    });
+    seedSession(storage, { access: accessToken({ aid: APP_ID, expiresIn: 5 }), refresh: refreshToken({ aid: APP_ID }) });
+    const client = newClient();
+
+    const { data } = await client.getSession();
+
+    expect(data.session?.status).toBe("unauthenticated");
+    expect(storage.map.has(KEYS.access)).toBe(false);
+  });
+});
+
+describe("getUser", () => {
+  it("refuses another app's token without asking the API", async () => {
+    const client = newClient();
+
+    const { data, error } = await client.getUser(accessToken({ aid: OTHER_APP }));
+
+    expect(data.user).toBeNull();
+    expect(error).toBeInstanceOf(InvalidAuthTokenError);
+    expect(server.callsTo("GET", CURRENT_USER)).toHaveLength(0);
+  });
+
+  it("answers for this app's token, and for one without aid", async () => {
+    const client = newClient();
+
+    expect((await client.getUser(accessToken({ aid: APP_ID }))).data.user?.id).toBe("user_1");
+    expect((await client.getUser(accessToken())).data.user?.id).toBe("user_1");
+    expect(server.callsTo("GET", CURRENT_USER)).toHaveLength(2);
+  });
+
+  it("a client configured with an internal app id is not affected", async () => {
+    const internalId = "b1ee4f8f-0000-4000-8000-000000000000";
+    server = createServer({ appId: internalId });
+    server.on("GET", `/v1/auth/${internalId}/current_user`, { body: { user: userFixture() } });
+    const client = newClient(internalId);
+
+    const { data, error } = await client.getUser(accessToken({ aid: OTHER_APP }));
+
+    expect(error).toBeNull();
+    expect(data.user?.id).toBe("user_1");
+  });
+});
+
+describe("this app's stored session", () => {
+  it("is restored as before", async () => {
+    const access = accessToken({ aid: APP_ID });
+    seedSession(storage, { access, refresh: refreshToken({ aid: APP_ID }) });
+    const client = newClient();
+
+    const { data, error } = await client.getSession();
+
+    expect(error).toBeNull();
+    expect(data.session?.status).toBe("authenticated");
+    expect(data.session?.access).toBe(access);
+    expect(data.user?.id).toBe("user_1");
+  });
+});

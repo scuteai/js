@@ -127,6 +127,33 @@ export const decodeAccessToken = (accessToken: string) => {
   }
 };
 
+/** The API's public app ids start with this (App::PUBLIC_ID_PREFIX). */
+const PUBLIC_APP_ID_PREFIX = "app_";
+
+/**
+ * SEC-123: true when a session token (access or refresh) was issued for a
+ * different app than `appId`, by its `aid` claim (the issuing app's public
+ * id). Decided only when both name a public app id (`app_…`): a client
+ * configured with an app's internal id, or a token without `aid`, cannot be
+ * compared here and is left to the API, which refuses another app's token
+ * (401 token_app_mismatch).
+ */
+export const isTokenForAnotherApp = (
+  token: string | null | undefined,
+  appId: unknown
+): boolean => {
+  if (!token) return false;
+  const expected = appId === undefined || appId === null ? "" : String(appId);
+  if (!expected.startsWith(PUBLIC_APP_ID_PREFIX)) return false;
+  try {
+    const { aid } = jwtDecode<{ aid?: unknown }>(token);
+    if (typeof aid !== "string" || !aid.startsWith(PUBLIC_APP_ID_PREFIX)) return false;
+    return aid !== expected;
+  } catch {
+    return false;
+  }
+};
+
 export const decodeRefreshToken = (refreshToken: string) => {
   try {
     const payload = jwtDecode<_ScuteAccessPayload>(refreshToken);
