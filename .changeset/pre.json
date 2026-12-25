@@ -13,7 +13,8 @@
     "@scute/mcp-gateway": "0.1.0",
     "@scute/tsconfig": "0.0.0",
     "@scute/live-tests": "0.0.0",
-    "with-nextjs-mfa-rbac": "0.1.0"
+    "with-nextjs-mfa-rbac": "0.1.0",
+    "@scute/cli": "0.1.0"
   },
   "changesets": [
     "admin-agent-conversations",
@@ -55,6 +56,7 @@
     "nextjs-refresh-401-no-content-type",
     "scrub-oauth-token",
     "sdk-hardening-v2",
+    "sec-97-123-signout-impersonator-app-binding",
     "sign-in-owner-decisions",
     "signin-app-data",
     "signin-settings-e2e",
