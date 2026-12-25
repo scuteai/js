@@ -1,5 +1,13 @@
 # @scute/nextjs-handlers
 
+## 0.9.0-next.8
+
+### Patch Changes
+
+- Updated dependencies [86c8baf]
+  - @scute/js-core@0.10.0-next.7
+  - @scute/react-hooks@0.9.0-next.7
+
 ## 0.9.0-next.7
 
 ### Minor Changes

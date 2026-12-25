@@ -1,5 +1,14 @@
 # @scute/sdk-e2e
 
+## 0.1.1-next.2
+
+### Patch Changes
+
+- Updated dependencies [86c8baf]
+  - @scute/js-core@0.10.0-next.7
+  - @scute/react-hooks@0.9.0-next.7
+  - @scute/auth-ui-react@0.4.0-next.7
+
 ## 0.1.1-next.1
 
 ### Patch Changes

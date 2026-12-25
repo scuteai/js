@@ -33,6 +33,7 @@
     "authz-policy-admin",
     "authz-sweep",
     "client-ip",
+    "consent-data-rights",
     "core-sign-in-verification",
     "create-scute-app-recipes",
     "harness-budget-pause",
