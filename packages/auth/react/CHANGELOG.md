@@ -1,5 +1,12 @@
 # @scute/react
 
+## 0.9.0-next.8
+
+### Patch Changes
+
+- Updated dependencies [c50139b]
+  - @scute/js-core@0.10.0-next.8
+
 ## 0.9.0-next.7
 
 ### Minor Changes
