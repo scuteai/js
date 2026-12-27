@@ -568,7 +568,7 @@ describe("MCP gateway: content guard", () => {
     expect(upstreamCalls(seen)).toHaveLength(0);
 
     await call(t, { method: "tools/call", params: { name: "read_invoice", arguments: {} } });
-    await vi.waitFor(() => expect(findings(seen)).toHaveLength(1), { timeout: 2_000 });
+    await vi.waitFor(() => expect(findings(seen)).toHaveLength(1), { timeout: 4_000 });
     expect(findings(seen)[0]).toMatchObject({ tool: "read_invoice", where: "result", action: "redacted", kinds: { "secret:sk_api_key": 1 } });
     expect(seen.find((s) => s.url.endsWith("/agent/findings"))!.headers.get("authorization")).toBe("Bearer sct_task");
     expect(JSON.stringify(findings(seen))).not.toContain("sk-");

@@ -15,7 +15,8 @@ Content guard: more detectors, argument handling, model output, and detections r
 - Detections are sent to Scute (`POST /v1/auth/:app_id/agent/findings`) as counts per kind with the tool, where it was found and what was done. The matched text is never sent. Reports are batched, sent off the tool call's path, and dropped when they fail. They are on when the harness has a secret key or a task token; `report: false` turns them off. `run.flushFindings()` sends what is queued.
 - Reporting never starts a task and makes no other API call. Without a task token the detections wait (the newest 500 are kept) and go out once the run has started its task.
 - Kind names are sent in the form the API accepts (lowercase letters, digits, `_`, `.`, `-`, one optional `:subkind`, 40 characters each, at most 20 kinds with the rest counted as `other`), whatever a provider calls its kinds. `reportKinds` is exported.
-- A `404` stops reporting for the harness, a `401` or `403` for the run. Any other failure drops that batch only.
+- A `404` stops reporting for the harness, a `401` or `403` for the run. A `429` keeps the batch and tries it once more a second later. Any other failure drops that batch only.
+- Reports go out one second after the first queued detection, or at once when 50 are queued, with at most one request a second per run. `run.flushFindings()` sends every queued batch at once.
 - A string value is scanned with its key as a label, object keys are scanned and redacted, and a credential hidden with invisible characters is found.
 
 Behavior changes to `guards.content()` with existing options:

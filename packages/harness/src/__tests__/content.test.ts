@@ -134,7 +134,9 @@ describe("content guard: reporting", () => {
       const { run, findings } = await started();
       await run.after("read_file", {}, `id ${AWS_ID}`);
       expect(findings()).toHaveLength(0);
-      await vi.advanceTimersByTimeAsync(300);
+      await vi.advanceTimersByTimeAsync(900);
+      expect(findings()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(200);
       expect(findings()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
@@ -193,8 +195,69 @@ describe("content guard: reporting", () => {
     for (const name of Object.keys(findings()[0].kinds)) expect(name).toMatch(/^[a-z0-9][a-z0-9_.-]{0,39}(?::[a-z0-9][a-z0-9_.-]{0,39})?$/);
   });
 
-  it("drops a refused or throttled batch and keeps reporting; stops on 401 and 403", async () => {
-    for (const status of [422, 429, 400, 500]) {
+  it("sends one request a second at most on its own, and everything at once when flushed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { run, scute } = await started();
+      const posts = () => scute.paths("/v1/auth/app1/agent/findings").map((s) => s.body.findings.length);
+      for (let i = 0; i < 120; i++) run.reportFinding({ tool: `tool_${i}`, where: "result", action: "redacted", kinds: { ssn: 1 } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(posts()).toEqual([50]); // a full batch doesn't wait
+      await vi.advanceTimersByTimeAsync(900);
+      expect(posts()).toEqual([50]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(posts()).toEqual([50, 50]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(posts()).toEqual([50, 50, 20]);
+
+      for (let i = 0; i < 120; i++) run.reportFinding({ tool: `tool_${i}`, where: "result", action: "redacted", kinds: { ssn: 1 } });
+      await run.flushFindings();
+      expect(posts()).toEqual([50, 50, 20, 50, 50, 20]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a throttled batch and tries it once more after the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const { run, scute, findings } = await started(guards.content(), {
+        findings: () => (++calls <= 3 ? new Response(JSON.stringify({ error: "Too many requests" }), { status: 429 }) : new Response(null, { status: 204 })),
+      });
+      const posts = () => scute.paths("/v1/auth/app1/agent/findings");
+      await run.after("read_file", {}, AWS_ID);
+      await run.flushFindings(); // 429: kept
+      expect(posts()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1100); // retried once: 429 again, dropped
+      expect(posts()).toHaveLength(2);
+      expect(posts()[1].body).toEqual(posts()[0].body);
+      expect(JSON.stringify(posts()[1].body)).not.toContain("retried");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(posts()).toHaveLength(2);
+
+      await run.after("read_other", {}, AWS_ID); // a new one: 429, then accepted on its retry
+      await run.flushFindings();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(posts()).toHaveLength(4);
+      expect(findings().at(-1)).toMatchObject({ tool: "read_other" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the 500 cap when a throttled batch comes back", async () => {
+    const { run, scute } = await started(guards.content(), { findings: () => new Response(JSON.stringify({ error: "Too many requests" }), { status: 429 }) });
+    for (let i = 0; i < 500; i++) run.reportFinding({ tool: `tool_${i}`, where: "result", action: "redacted", kinds: { ssn: 1 } });
+    await run.flushFindings(); // one request, throttled: draining stops
+    expect(scute.paths("/v1/auth/app1/agent/findings")).toHaveLength(1);
+    expect((run as unknown as { findings: unknown[] }).findings).toHaveLength(500);
+    for (let i = 0; i < 30; i++) run.reportFinding({ tool: `late_${i}`, where: "result", action: "redacted", kinds: { ssn: 1 } });
+    expect((run as unknown as { findings: unknown[] }).findings).toHaveLength(500);
+  });
+
+  it("drops a refused batch and keeps reporting; stops on 401 and 403", async () => {
+    for (const status of [422, 400, 500]) {
       let calls = 0;
       const { run, scute } = await started(guards.content(), {
         findings: () => (++calls === 1 ? new Response(JSON.stringify({ error: "no", error_code: "invalid" }), { status }) : new Response(null, { status: 204 })),

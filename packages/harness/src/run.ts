@@ -99,8 +99,11 @@ const KEPT_MAX = 256;
 
 /** Content detections go to Scute in batches of this many, this long after the first one queued. */
 const FINDINGS_BATCH = 50;
-const FINDINGS_DELAY_MS = 250;
+const FINDINGS_DELAY_MS = 1000;
 const FINDINGS_KEPT = 500;
+
+/** A detection waiting to be sent. `retried`: it came back throttled once already. */
+type QueuedFinding = { report: Omit<FindingReport, "task">; retried?: boolean };
 
 /** One job an agent does: a Scute task, its session, and what the guards remember about it. */
 export class Run {
@@ -114,7 +117,9 @@ export class Run {
   private queue: Promise<unknown> = Promise.resolve();
   private grounded = new Set<string>();
   private identified = new Set<string>();
-  private findings: Omit<FindingReport, "task">[] = [];
+  private findings: QueuedFinding[] = [];
+  private findingsSentAt = 0;
+  private findingsHeldUntil = 0;
   private findingsTimer?: ReturnType<typeof setTimeout>;
   private findingsOff = false;
   private sending: Promise<void> = Promise.resolve();
@@ -703,15 +708,24 @@ export class Run {
     if (!this.harness.client.canManage && !this.options.token) return;
     const kinds = reportKinds(entry.kinds);
     if (!Object.keys(kinds).length) return;
-    this.findings.push({ tool: reportTool(entry.tool), where: entry.where, action: entry.action, kinds, at: new Date().toISOString() });
+    this.findings.push({ report: { tool: reportTool(entry.tool), where: entry.where, action: entry.action, kinds, at: new Date().toISOString() } });
+    this.capFindings();
+    // A full batch doesn't wait for the timer, unless this run sent a request less than a delay ago.
+    if (this.findings.length >= FINDINGS_BATCH && Date.now() - this.findingsSentAt >= FINDINGS_DELAY_MS) {
+      this.findingsSentAt = Date.now(); // now, not when the request leaves: the next detection must not start another
+      void this.sendFindings(false);
+    } else {
+      this.scheduleFindings();
+    }
+  }
+
+  private capFindings() {
     if (this.findings.length > FINDINGS_KEPT) this.findings.splice(0, this.findings.length - FINDINGS_KEPT);
-    if (this.findings.length >= FINDINGS_BATCH) void this.flushFindings();
-    else this.scheduleFindings();
   }
 
   private scheduleFindings() {
     if (this.findingsTimer || !this.findings.length) return;
-    this.findingsTimer = setTimeout(() => void this.flushFindings(), FINDINGS_DELAY_MS);
+    this.findingsTimer = setTimeout(() => void this.sendFindings(false), FINDINGS_DELAY_MS);
     // Never keeps a process alive on its own.
     (this.findingsTimer as { unref?: () => void }).unref?.();
   }
@@ -725,19 +739,27 @@ export class Run {
   }
 
   /**
-   * Send the content detections still queued for Scute now. They go out on
-   * their own shortly after the first one; call this before a serverless
-   * function returns. Never throws: a report that fails is dropped. Without
+   * Send the content detections still queued for Scute now, batch after
+   * batch. On their own they go out one request a second at most, starting
+   * a second after the first one queued; call this before a serverless
+   * function returns. Never throws: a report that fails is dropped, and a
+   * throttled one (429) is kept and tried once more a second later. Without
    * a task token (the run hasn't started its task yet) nothing is sent and
    * the queue is kept.
    */
   flushFindings(): Promise<void> {
+    return this.sendFindings(true);
+  }
+
+  /** all: every batch now (flushFindings). Otherwise one batch, and the timer again while entries remain. */
+  private sendFindings(all: boolean): Promise<void> {
     if (this.findingsTimer) {
       clearTimeout(this.findingsTimer);
       this.findingsTimer = undefined;
     }
     this.sending = this.sending.then(async () => {
       while (this.findings.length && !this.findingsOff && !this.harness.findingsUnsupported) {
+        if (Date.now() < this.findingsHeldUntil) break; // throttled a moment ago: the timer tries again
         let token: string | undefined;
         try {
           token = await this.heldToken();
@@ -746,18 +768,29 @@ export class Run {
         }
         if (!token) return;
         const batch = this.findings.splice(0, FINDINGS_BATCH);
+        this.findingsSentAt = Date.now();
         try {
           const task = this.state?.taskId ?? this.knownTask ?? null;
-          await this.harness.client.reportFindings(token, batch.map((f) => ({ ...f, task })));
+          await this.harness.client.reportFindings(token, batch.map((f) => ({ ...f.report, task })));
         } catch (e) {
           const status = e instanceof ScuteHarnessError ? e.status : undefined;
           // 404: an API without this endpoint. 401, 403: this run's token can't report.
-          // Anything else (a refused batch, a throttle, the network) costs that batch only.
+          // 429: kept and tried once more after the delay. Anything else costs that batch only.
           if (status === 404) this.harness.findingsUnsupported = true;
           else if (status === 401 || status === 403) this.findingsOff = true;
+          else if (status === 429) {
+            this.findingsHeldUntil = Date.now() + FINDINGS_DELAY_MS;
+            const again = batch.filter((f) => !f.retried);
+            for (const f of again) f.retried = true;
+            this.findings.unshift(...again);
+            this.capFindings();
+            break;
+          }
         }
+        if (!all) break;
       }
       if (this.findingsOff || this.harness.findingsUnsupported) this.findings.length = 0;
+      else this.scheduleFindings();
     });
     return this.sending;
   }
