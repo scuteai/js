@@ -4,7 +4,12 @@
 //   SCUTE_APP_ID=app_... SCUTE_SECRET=... \
 //   MCP_RESOURCE=https://mcp.acme.io/mcp MCP_UPSTREAM=http://localhost:9000/mcp \
 //   [MCP_UPSTREAM_AUTHORIZATION="Bearer ..."] [PORT=8787] [TRUST_PROXY=1] scute-mcp-gateway
+//
+// The content guard is off unless MCP_CONTENT=1; see env.ts for MCP_CONTENT_PII,
+// MCP_CONTENT_ARGS and the other MCP_CONTENT_* settings.
 import { createServer } from "node:http";
+import type { Guard } from "@scute/harness";
+import { guardsFromEnv } from "./env";
 import { createGateway } from "./gateway";
 import { nodeListener } from "./node";
 
@@ -17,11 +22,20 @@ const need = (name: string): string => {
   return v;
 };
 
+let guards: Guard[] | undefined;
+try {
+  guards = guardsFromEnv(process.env);
+} catch (e) {
+  console.error(`scute-mcp-gateway: ${(e as Error).message}`);
+  process.exit(1);
+}
+
 const upstreamAuth = process.env.MCP_UPSTREAM_AUTHORIZATION;
 const gateway = createGateway({
   resource: need("MCP_RESOURCE"),
   upstream: { url: need("MCP_UPSTREAM"), headers: upstreamAuth ? { authorization: upstreamAuth } : undefined },
   resourceName: process.env.MCP_RESOURCE_NAME,
+  guards,
 });
 const port = Number(process.env.PORT ?? 8787);
 createServer(nodeListener(gateway.handle, { trustProxy: process.env.TRUST_PROXY === "1" })).listen(port, () => {

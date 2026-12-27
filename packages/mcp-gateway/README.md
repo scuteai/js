@@ -40,6 +40,31 @@ createServer(nodeListener(gateway.handle)).listen(8787);
 // Next.js route handler: export const POST = gateway.handle; export const GET = gateway.handle;
 ```
 
+## Content guard
+
+With `guards.content()` in `guards`, the gateway checks what goes to and comes back from the upstream server:
+
+- `tools/call` arguments: a credential refuses the call; `secretsInArgs: "redact"` and `args: "redact"` forward cleaned arguments instead.
+- `tools/call` results, `resources/read` contents, `prompts/get` messages and upstream JSON-RPC error messages: credentials and the `pii` kinds are redacted in `content[].text`, `structuredContent` and embedded resource text. Image and audio data and resource blobs are not read or changed.
+- A withheld tool result is a valid `CallToolResult` with `isError: true` and a text block. A withheld resource or prompt is a JSON-RPC error with code `-32001`.
+- With a content guard, `resources/read` and `prompts/get` are refused inside a JSON-RPC batch.
+
+Not covered: `completion/complete`, list methods, notifications and progress events, server-to-client requests (sampling, elicitation) and the standalone `GET` stream.
+
+The CLI turns the guard on from the environment. It is off unless `MCP_CONTENT=1`:
+
+| Variable | Values |
+| --- | --- |
+| `MCP_CONTENT` | `1` turns the content guard on |
+| `MCP_CONTENT_PII` | Comma-separated kinds: `ssn`, `card`, `email`, `phone`, `iban`, `ip`, `dob` |
+| `MCP_CONTENT_ARGS` | `allow` (default), `redact`, `block`: PII in tool arguments |
+| `MCP_CONTENT_SECRETS_IN_ARGS` | `block` (default), `redact` |
+| `MCP_CONTENT_SECRETS` | `0` stops looking for credentials |
+| `MCP_CONTENT_INJECTION` | `block` (default), `flag`, `off` |
+| `MCP_CONTENT_PLACEHOLDERS` | `kind` (default), `detailed` |
+| `MCP_CONTENT_REPORT` | `0` stops sending detection counts to Scute |
+| `MCP_CONTENT_MODE` | `observe`, `monitor`, `enforce` (default) |
+
 ## Scopes and step-up
 
 Map scopes to permissions on the MCP server in Scute (for example `tools:write -> invoice:refund`). When a call needs a scope the token doesn't have, the gateway answers `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`, and the client asks the user again with more scope.
