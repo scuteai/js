@@ -83,7 +83,7 @@ export type FindingReport = {
   at: string;
 };
 
-export type AgentSession ={ id: string; task_id: string; verified: boolean; verified_at?: string; channel?: string };
+export type AgentSession = { id: string; task_id: string; verified: boolean; verified_at?: string; channel?: string };
 
 type ClientConfig = { appId: string; secret?: string; baseUrl: string; fetch: typeof fetch };
 

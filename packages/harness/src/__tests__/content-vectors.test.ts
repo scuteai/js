@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createHarness, guards, type ContentOptions, type ContentWhere } from "../index";
+import { createHarness, guards, reportKinds, type ContentOptions, type ContentWhere } from "../index";
 import { base, fakeScute } from "./fake-scute";
 
 const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures", "content-vectors.json"), "utf8")) as { vectors: unknown[] };
@@ -21,6 +21,17 @@ type Vector = {
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value).split("{-}").join(""));
 
 const vectors = (fixture.vectors as unknown as Vector[]).map((v) => ({ ...v, input: plain(v.input), expect: plain(v.expect) as Vector["expect"] }));
+
+describe("report kinds", () => {
+  const cases = (fixture as unknown as { reportKinds: { name: string; input: Record<string, number>; expect: Record<string, number> }[] }).reportKinds;
+
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    const out = reportKinds(c.input);
+    expect(Object.entries(out)).toEqual(Object.entries(c.expect)); // same names, counts and order
+    expect(Object.keys(out).length).toBeLessThanOrEqual(20);
+    for (const name of Object.keys(out)) expect(name).toMatch(/^[a-z0-9][a-z0-9_.-]{0,39}(?::[a-z0-9][a-z0-9_.-]{0,39})?$/);
+  });
+});
 
 describe("content vectors", () => {
   it("has vectors", () => {

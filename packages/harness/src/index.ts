@@ -2,6 +2,7 @@ export { createHarness, Harness, type HarnessConfig } from "./harness";
 export { Run, type RunOptions } from "./run";
 export { guards } from "./guards";
 export { PII_KINDS } from "./guards/detect";
+export { reportKinds } from "./report";
 export type {
   ArgRule,
   BudgetOptions,

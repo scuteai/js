@@ -12,6 +12,7 @@ import {
 } from "./adapters/ai-sdk";
 import { content, type ContentGuard, type ContentOptions, type Finding } from "./guards/content";
 import { OutputScanner, type OutputScannerOptions } from "./guards/stream";
+import { reportKinds, reportTool } from "./report";
 import { humanTools, type JsonSchemaFn } from "./adapters/human-tools";
 import type { Harness } from "./harness";
 import type { Args, Decision, EngineDecision, Tier, ToolCall, Verdict } from "./types";
@@ -231,6 +232,8 @@ export class Run {
     });
     this.me = undefined;
     await this.save();
+    // Detections that waited for a task token can go out now.
+    this.scheduleFindings();
     return minted.token;
   }
 
@@ -691,28 +694,42 @@ export class Run {
   /**
    * @internal a detection to tell Scute about: counts per kind, never the
    * text. Queued and sent a moment later in one request, off the tool
-   * call's path; only when the harness has credentials (the secret key or a
-   * task token).
+   * call's path. Reporting never starts a task: without a live task token
+   * the detection waits in the queue (the oldest are dropped past
+   * FINDINGS_KEPT) and goes out once the run has one.
    */
   reportFinding(entry: Pick<FindingReport, "tool" | "where" | "action" | "kinds">) {
     if (this.findingsOff || this.harness.findingsUnsupported) return;
     if (!this.harness.client.canManage && !this.options.token) return;
-    if (!Object.keys(entry.kinds).length) return;
-    this.findings.push({ tool: entry.tool, where: entry.where, action: entry.action, kinds: entry.kinds, at: new Date().toISOString() });
+    const kinds = reportKinds(entry.kinds);
+    if (!Object.keys(kinds).length) return;
+    this.findings.push({ tool: reportTool(entry.tool), where: entry.where, action: entry.action, kinds, at: new Date().toISOString() });
     if (this.findings.length > FINDINGS_KEPT) this.findings.splice(0, this.findings.length - FINDINGS_KEPT);
-    if (this.findings.length >= FINDINGS_BATCH) {
-      void this.flushFindings();
-    } else if (!this.findingsTimer) {
-      this.findingsTimer = setTimeout(() => void this.flushFindings(), FINDINGS_DELAY_MS);
-      // Never keeps a process alive on its own.
-      (this.findingsTimer as { unref?: () => void }).unref?.();
-    }
+    if (this.findings.length >= FINDINGS_BATCH) void this.flushFindings();
+    else this.scheduleFindings();
+  }
+
+  private scheduleFindings() {
+    if (this.findingsTimer || !this.findings.length) return;
+    this.findingsTimer = setTimeout(() => void this.flushFindings(), FINDINGS_DELAY_MS);
+    // Never keeps a process alive on its own.
+    (this.findingsTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** The task token this run already holds, if it's live. Never starts a task. */
+  private async heldToken(): Promise<string | undefined> {
+    const s = await this.load();
+    if (s.closed) return undefined;
+    if (this.options.token) return this.options.token;
+    return s.token && !(s.expiresAt && Date.parse(s.expiresAt) <= Date.now() + 5000) ? s.token : undefined;
   }
 
   /**
    * Send the content detections still queued for Scute now. They go out on
-   * their own shortly after the last one; call this before a serverless
-   * function returns. Never throws: a report that fails is dropped.
+   * their own shortly after the first one; call this before a serverless
+   * function returns. Never throws: a report that fails is dropped. Without
+   * a task token (the run hasn't started its task yet) nothing is sent and
+   * the queue is kept.
    */
   flushFindings(): Promise<void> {
     if (this.findingsTimer) {
@@ -721,23 +738,30 @@ export class Run {
     }
     this.sending = this.sending.then(async () => {
       while (this.findings.length && !this.findingsOff && !this.harness.findingsUnsupported) {
+        let token: string | undefined;
+        try {
+          token = await this.heldToken();
+        } catch {
+          token = undefined;
+        }
+        if (!token) return;
         const batch = this.findings.splice(0, FINDINGS_BATCH);
         try {
-          await this.agent(async (token) => {
-            const task = (await this.load()).taskId ?? this.knownTask ?? null;
-            return this.harness.client.reportFindings(token, batch.map((f) => ({ ...f, task })));
-          });
+          const task = this.state?.taskId ?? this.knownTask ?? null;
+          await this.harness.client.reportFindings(token, batch.map((f) => ({ ...f, task })));
         } catch (e) {
           const status = e instanceof ScuteHarnessError ? e.status : undefined;
-          // 404: an API without this endpoint. Other refusals: this run can't report; stop trying.
+          // 404: an API without this endpoint. 401, 403: this run's token can't report.
+          // Anything else (a refused batch, a throttle, the network) costs that batch only.
           if (status === 404) this.harness.findingsUnsupported = true;
-          else if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) this.findingsOff = true;
+          else if (status === 401 || status === 403) this.findingsOff = true;
         }
       }
       if (this.findingsOff || this.harness.findingsUnsupported) this.findings.length = 0;
     });
     return this.sending;
   }
+
 
   // ── Grounding, usage, budgets ──
 

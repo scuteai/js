@@ -13,6 +13,9 @@ Content guard: more detectors, argument handling, model output, and detections r
 - `placeholders: "detailed"` writes `[secret:aws_access_key removed]`; the default stays `[secret removed]`.
 - `run.scan(text)` checks text the model wrote. `run.scanStream()` does it for text that arrives in pieces. `run.outputMiddleware()` is a language model middleware for the AI SDK's `wrapLanguageModel` that redacts or blocks generated and streamed text, holding back a bounded number of characters so a credential split across chunks is caught.
 - Detections are sent to Scute (`POST /v1/auth/:app_id/agent/findings`) as counts per kind with the tool, where it was found and what was done. The matched text is never sent. Reports are batched, sent off the tool call's path, and dropped when they fail. They are on when the harness has a secret key or a task token; `report: false` turns them off. `run.flushFindings()` sends what is queued.
+- Reporting never starts a task and makes no other API call. Without a task token the detections wait (the newest 500 are kept) and go out once the run has started its task.
+- Kind names are sent in the form the API accepts (lowercase letters, digits, `_`, `.`, `-`, one optional `:subkind`, 40 characters each, at most 20 kinds with the rest counted as `other`), whatever a provider calls its kinds. `reportKinds` is exported.
+- A `404` stops reporting for the harness, a `401` or `403` for the run. Any other failure drops that batch only.
 - A string value is scanned with its key as a label, object keys are scanned and redacted, and a credential hidden with invisible characters is found.
 
 Behavior changes to `guards.content()` with existing options:
@@ -22,7 +25,6 @@ Behavior changes to `guards.content()` with existing options:
 - A generic `sk-` key needs a digit, so hyphenated names such as `sk-button-primary-large-rounded` are not credentials.
 - Object keys that hold a finding are redacted in results, and refused in arguments.
 - A provider finding with an empty `match` is ignored.
-- The first detection on a run that has a secret key but no task yet starts the task, to report it.
 
 `@scute/mcp-gateway`
 
