@@ -16,11 +16,13 @@ const SUBS = {
 };
 const TOP = ["login", "logout", "whoami", "use", "vault", "env", "init", "run", "ssh", "verify", "helpdesk", "approvals", "logs", "completion", "help"];
 const FLAGS = {
-  login: ["--allow", "--name", "--token", "--api-url"], use: ["--clear"], "vault get": ["--copy", "--field"],
-  "vault add": ["--kind", "--file", "--username", "--url", "--env", "--expires"], "vault set": ["--file", "--expires"],
-  "vault generate": ["--length", "--no-symbols", "--copy", "--replace", "--username", "--url", "--env"],
-  "env push": ["--all", "--name", "--yes"], "env pull": ["--all", "--name", "--yes"], "env diff": ["--name"], ssh: ["--key", "--user"],
+  login: ["--allow", "--name", "--token", "--api-url"], use: ["--clear"], "vault get": ["--copy", "--field", "--reason"],
+  "vault add": ["--kind", "--file", "--username", "--url", "--env", "--expires", "--reason"], "vault set": ["--file", "--expires", "--reason"],
+  "vault generate": ["--length", "--no-symbols", "--copy", "--replace", "--username", "--url", "--env", "--reason"],
+  "env push": ["--all", "--name", "--yes", "--reason"], "env pull": ["--all", "--name", "--yes", "--reason"], "env diff": ["--name", "--reason"], ssh: ["--key", "--user", "--reason"],
   "helpdesk reset-password": ["--temporary", "--provider", "--reason"], "helpdesk verify": ["--method"], verify: ["--method"],
+  "helpdesk unlock": ["--provider", "--reason"], "helpdesk lock": ["--provider", "--reason"], "helpdesk sign-out": ["--provider", "--reason"],
+  "vault ls": ["--reason"], "vault run": ["--reason"],
   approvals: ["--all"], "approvals approve": ["--comment", "--for-an-hour"], logs: ["--follow", "--limit", "--category", "--json"],
 };
 const VALUES = { "--kind": ["login", "token", "ssh_key", "env", "note"], "--field": ["username", "url", "env_name"], "--provider": ["entra", "google"],
@@ -36,7 +38,8 @@ async function names(key, read) {
   return fresh;
 }
 const clients = () => names("clients", async (s) => (await client(s).workspaces()).workspaces.map((w) => w.slug));
-const items = (workspace) => names(`items:${workspace ?? ""}`, async (s) => (await client(s, workspace).items()).items.map((i) => i.name));
+// Tab never asks for a reason: a client whose list a reason rule covers offers no names.
+const items = (workspace) => names(`items:${workspace ?? ""}`, async (s) => (await client(s, workspace, { ask: async () => { throw new Error("a reason is needed"); } }).items()).items.map((i) => i.name));
 
 // words: everything after "scute", the last being the one under the cursor.
 export async function complete(words) {
