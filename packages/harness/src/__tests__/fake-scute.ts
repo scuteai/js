@@ -9,6 +9,8 @@ export function fakeScute(
     ceiling?: string[];
     requestStatus?: string;
     ttlMs?: number;
+    /** Replace the answer to POST /agent/findings (default: 204). */
+    findings?: (body: any) => Response;
   } = {}
 ) {
   const seen: Seen[] = [];
@@ -112,6 +114,10 @@ export function fakeScute(
     }
     if (method === "POST" && path === "/v1/auth/app1/agent/tools") {
       return json({ known: (body.tools ?? []).length, new: [], changed: [] });
+    }
+    if (method === "POST" && path === "/v1/auth/app1/agent/findings") {
+      if (options.findings) return options.findings(body);
+      return new Response(null, { status: 204 });
     }
     if (method === "POST" && path === "/v1/auth/app1/agent/decoys") {
       return json({ paused: true, say: "I can't continue with this. A person will follow up." });

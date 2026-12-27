@@ -1,7 +1,17 @@
-import { ScuteHarnessError, type AgentPlan, type Approval, type Verification, type Whoami } from "./client";
+import { ScuteHarnessError, type AgentPlan, type Approval, type FindingReport, type Verification, type Whoami } from "./client";
 import { resourceRef } from "./convention";
 import { Call, describeCall, runs } from "./decisions";
-import { aiSdkPrepareStep, aiSdkToolApproval, aiSdkTools, type AiSdkApprovalStatus } from "./adapters/ai-sdk";
+import {
+  aiSdkOutputMiddleware,
+  aiSdkPrepareStep,
+  aiSdkToolApproval,
+  aiSdkTools,
+  MODEL_OUTPUT,
+  type AiSdkApprovalStatus,
+  type OutputMiddlewareOptions,
+} from "./adapters/ai-sdk";
+import { content, type ContentGuard, type ContentOptions, type Finding } from "./guards/content";
+import { OutputScanner, type OutputScannerOptions } from "./guards/stream";
 import { humanTools, type JsonSchemaFn } from "./adapters/human-tools";
 import type { Harness } from "./harness";
 import type { Args, Decision, EngineDecision, Tier, ToolCall, Verdict } from "./types";
@@ -86,6 +96,11 @@ const tag = (text: string) => {
 
 const KEPT_MAX = 256;
 
+/** Content detections go to Scute in batches of this many, this long after the first one queued. */
+const FINDINGS_BATCH = 50;
+const FINDINGS_DELAY_MS = 250;
+const FINDINGS_KEPT = 500;
+
 /** One job an agent does: a Scute task, its session, and what the guards remember about it. */
 export class Run {
   readonly id: string;
@@ -98,6 +113,12 @@ export class Run {
   private queue: Promise<unknown> = Promise.resolve();
   private grounded = new Set<string>();
   private identified = new Set<string>();
+  private findings: Omit<FindingReport, "task">[] = [];
+  private findingsTimer?: ReturnType<typeof setTimeout>;
+  private findingsOff = false;
+  private sending: Promise<void> = Promise.resolve();
+  private knownTask?: string;
+  private ownContent?: ContentGuard;
   /** Tool names seen through tools(); prepareStep narrows these. */
   toolNames: string[] = [];
   /** @internal humanTools() names, always offered to the model. */
@@ -222,9 +243,14 @@ export class Run {
   /** Who the agent works for, what the task allows and its ceiling. Cached per run. */
   whoami(): Promise<Whoami> {
     this.me ??= this.agent((t) => this.harness.client.whoami(t));
-    this.me.catch(() => {
-      this.me = undefined;
-    });
+    this.me.then(
+      (me) => {
+        this.knownTask = me.task;
+      },
+      () => {
+        this.me = undefined;
+      }
+    );
     return this.me;
   }
 
@@ -270,6 +296,8 @@ export class Run {
   }
 
   private async close(verb: "complete" | "revoke") {
+    // Detections still queued go out while the task token works.
+    await this.flushFindings();
     const s = await this.load();
     const token = this.options.token ?? s.token;
     let taskId = s.taskId;
@@ -614,6 +642,103 @@ export class Run {
     return kept && kept.call === fingerprint(tool, input) ? kept.verdict : undefined;
   }
 
+  // ── Content: model output and detections ──
+
+  /**
+   * Check text the model wrote before it leaves your app: credentials and
+   * the PII kinds of the harness's content guard come back replaced
+   * ("[secret removed]"), with what was found. Pass options to scan with
+   * other settings than the guard's. Without a content guard, credentials
+   * only.
+   *
+   *     const { text } = await run.scan(result.text);
+   */
+  async scan(text: string, options?: ContentOptions): Promise<{ text: string; findings: Finding[]; kinds: Record<string, number> }> {
+    const guard = this.contentGuard(options);
+    const scanned = await guard.scan(text, "output");
+    if (scanned.findings.length && guard.reports) this.reportFinding({ tool: MODEL_OUTPUT, where: "output", action: "redacted", kinds: scanned.kinds });
+    return { text: scanned.value as string, findings: scanned.findings, kinds: scanned.kinds };
+  }
+
+  /**
+   * The same check for text that arrives in pieces: `push(delta)` returns
+   * what is safe to show so far, `end()` the rest. Text is held back a
+   * little (`lookbehind`) so a credential split across chunks is caught.
+   * Built-in detectors only; providers are not called on a stream.
+   */
+  scanStream(options: OutputScannerOptions & { content?: ContentOptions } = {}) {
+    const guard = this.contentGuard(options.content);
+    const scanner = new OutputScanner(guard.detectors, options);
+    return {
+      push: (delta: string) => scanner.push(delta),
+      end: () => {
+        const rest = scanner.end();
+        if (scanner.found && guard.reports) this.reportFinding({ tool: MODEL_OUTPUT, where: "output", action: "redacted", kinds: { ...scanner.kinds } });
+        return rest;
+      },
+      /** Counts per kind of what was redacted so far. */
+      kinds: scanner.kinds,
+    };
+  }
+
+  /** @internal the harness's content guard, one made from `options`, or the default one. */
+  contentGuard(options?: ContentOptions): ContentGuard {
+    if (options) return content(options);
+    const own = this.harness.guards.find((g): g is ContentGuard => g.name === "content" && typeof (g as ContentGuard).scan === "function");
+    return own ?? (this.ownContent ??= content());
+  }
+
+  /**
+   * @internal a detection to tell Scute about: counts per kind, never the
+   * text. Queued and sent a moment later in one request, off the tool
+   * call's path; only when the harness has credentials (the secret key or a
+   * task token).
+   */
+  reportFinding(entry: Pick<FindingReport, "tool" | "where" | "action" | "kinds">) {
+    if (this.findingsOff || this.harness.findingsUnsupported) return;
+    if (!this.harness.client.canManage && !this.options.token) return;
+    if (!Object.keys(entry.kinds).length) return;
+    this.findings.push({ tool: entry.tool, where: entry.where, action: entry.action, kinds: entry.kinds, at: new Date().toISOString() });
+    if (this.findings.length > FINDINGS_KEPT) this.findings.splice(0, this.findings.length - FINDINGS_KEPT);
+    if (this.findings.length >= FINDINGS_BATCH) {
+      void this.flushFindings();
+    } else if (!this.findingsTimer) {
+      this.findingsTimer = setTimeout(() => void this.flushFindings(), FINDINGS_DELAY_MS);
+      // Never keeps a process alive on its own.
+      (this.findingsTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
+  /**
+   * Send the content detections still queued for Scute now. They go out on
+   * their own shortly after the last one; call this before a serverless
+   * function returns. Never throws: a report that fails is dropped.
+   */
+  flushFindings(): Promise<void> {
+    if (this.findingsTimer) {
+      clearTimeout(this.findingsTimer);
+      this.findingsTimer = undefined;
+    }
+    this.sending = this.sending.then(async () => {
+      while (this.findings.length && !this.findingsOff && !this.harness.findingsUnsupported) {
+        const batch = this.findings.splice(0, FINDINGS_BATCH);
+        try {
+          await this.agent(async (token) => {
+            const task = (await this.load()).taskId ?? this.knownTask ?? null;
+            return this.harness.client.reportFindings(token, batch.map((f) => ({ ...f, task })));
+          });
+        } catch (e) {
+          const status = e instanceof ScuteHarnessError ? e.status : undefined;
+          // 404: an API without this endpoint. Other refusals: this run can't report; stop trying.
+          if (status === 404) this.harness.findingsUnsupported = true;
+          else if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) this.findingsOff = true;
+        }
+      }
+      if (this.findingsOff || this.harness.findingsUnsupported) this.findings.length = 0;
+    });
+    return this.sending;
+  }
+
   // ── Grounding, usage, budgets ──
 
   /** Values you know are true for this run (the verified caller's email, an account id), for guards.grounding(). */
@@ -706,6 +831,17 @@ export class Run {
   /** For `prepareStep`: hides tools outside the task's ceiling from the model. */
   get prepareStep() {
     return aiSdkPrepareStep(this);
+  }
+
+  /**
+   * A language model middleware for `wrapLanguageModel` that checks the
+   * text the model writes, streamed or not: findings are redacted, or with
+   * `onFinding: "block"` the text is withheld.
+   *
+   *     const model = wrapLanguageModel({ model: openai("gpt-5"), middleware: run.outputMiddleware() });
+   */
+  outputMiddleware(options: OutputMiddlewareOptions = {}) {
+    return aiSdkOutputMiddleware(this, options);
   }
 
   /** For `stopWhen`: stops the loop when the run's call or spend budget is used up. */

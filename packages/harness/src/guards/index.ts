@@ -24,5 +24,6 @@ export const guards = { permissions, verifyPerson, approval, requesterOnly, grou
 export type { PermissionsOptions } from "./permissions";
 export type { GroundingOptions } from "./grounding";
 export type { ArgRule, BudgetOptions } from "./limits";
-export type { ContentOptions, ContentProvider, Finding, PiiKind } from "./content";
+export type { ContentGuard, ContentOptions, ContentProvider, ContentScan, ContentWhere, Finding, PiiKind } from "./content";
+export type { OutputScannerOptions } from "./stream";
 export type { When } from "./when";
