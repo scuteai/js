@@ -87,6 +87,21 @@ It acts as the person who approved it, in that workspace and the clients under i
 
 Where a workspace requires an approval or a technician's verification to see a password, the vault commands are refused: check the item out in the dashboard. The same goes for approving where approvers have to verify themselves.
 
+## When a workspace asks for a reason
+
+A workspace can have a rule that asks for a typed reason before an action runs. Nobody approves it; the reason goes in the audit log. The vault commands (`vault ls`, `get`, `add`, `set`, `generate` and `run`, `env`, `scute run`, `ssh`) and the helpdesk actions can meet such a rule.
+
+```sh
+scute vault get GitHub --reason "Rotating the deploy key, ticket 4821"
+scute helpdesk lock pat@contoso.com --reason "Stolen laptop, ticket 4821"
+```
+
+- In a terminal, without `--reason`, the command names the rule, asks `Reason:` and goes on with what you type.
+- In a script or CI there is nobody to ask: without `--reason` the command names the rule, says to pass `--reason "<why>"`, does nothing and exits with 2.
+- A reason is 4 to 2000 characters. One the rule refuses is not asked for again: the command stops with the API's message and exits with 1.
+- `--reason` is sent only once the API asks for it. A command that reads several items is asked once and gives the same reason for each.
+- On a helpdesk action that needs an approval instead, `--reason` is the reason of the approval request.
+
 ## Settings
 
 | Variable | |

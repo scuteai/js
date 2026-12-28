@@ -1,0 +1,13 @@
+# Runs the command given as arguments in a terminal (a pty), types a reason
+# when asked for one, and exits with the command's own code.
+#   expect ask-reason.exp node src/index.mjs vault get GitHub
+set timeout 20
+spawn {*}$argv
+expect {
+  "Reason: " { send "Rotating the key, ticket 4821\r" }
+  timeout { exit 124 }
+  eof { exit 125 }
+}
+expect eof
+catch wait result
+exit [lindex $result 3]

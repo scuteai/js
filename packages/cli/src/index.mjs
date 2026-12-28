@@ -52,6 +52,7 @@ const HELP = `
   -w, --workspace <client>   Work in a client of your workspace
   -y, --yes                  Don't ask
       --json                 For ls, whoami, find, approvals and logs
+      --reason <why>         The reason, where a workspace asks for one before an action
   scute <command> --help     Its options
 
   Tab completion: scute completion
@@ -86,6 +87,8 @@ const MORE = {
     <item> is a name or id. VAR=<item> picks the variable, else the one saved with it:
       scute vault run GitHub -- gh repo list
       scute vault run AWS_KEY=Deploy NPM_TOKEN=npm -- ./release.sh
+    --reason <why>   Where a rule of the workspace asks for a reason before the vault is used.
+                     Without it you are asked in the terminal; a script has to pass it.
 `,
   env: `
   scute env push [file] [--name <item>]   Save .env in the vault
@@ -111,7 +114,7 @@ const MORE = {
   scute helpdesk unlock|lock|sign-out|reset-password <person>
     --provider google    Their Google Workspace account instead of Microsoft
     --temporary          reset-password: make a temporary password, shown once
-    --reason <why>       For the approval, when one is needed
+    --reason <why>       For the approval, or for a rule that asks for a reason, when one is needed
 `,
   approvals: `
   scute approvals [--all]
@@ -123,10 +126,12 @@ const MORE = {
 `,
 };
 
+// --reason, for a call a reason rule of the workspace covers (api.mjs asks when it is missing).
+let reasonFlag;
 function connect(workspace) {
   const saved = readCredentials();
   if (!saved) throw new UsageError("Not signed in. Run: scute login");
-  return client(saved, workspace ?? usedWorkspace());
+  return client(saved, workspace ?? usedWorkspace(), { reason: reasonFlag });
 }
 
 // ---- Signing in ------------------------------------------------------------------
@@ -273,6 +278,7 @@ async function main(argv) {
   // Asked by the shell on Tab: it never says anything but words.
   if (argv[0] === "__complete") return print((await complete(argv.slice(argv[1] === "--" ? 2 : 1)).catch(() => [])).join("\n"));
   const { words, flags, command } = parseArgs(argv);
+  reasonFlag = flags.reason;
   if (flags.version) return print(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")).version);
   const [top, sub, ...rest] = words;
   if (flags.help || !top) return print(MORE[top === "verify" ? "helpdesk" : top] ?? HELP);
