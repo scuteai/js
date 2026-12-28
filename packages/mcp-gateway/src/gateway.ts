@@ -1,4 +1,4 @@
-import { createHarness, HUMAN_TOOLS, modelMessage, type Guard, type Harness, type Mode, type Run, type Store, type ToolsConfig } from "@scute/harness";
+import { createHarness, HUMAN_TOOLS, modelMessage, type Guard, type GuardResult, type Harness, type Mode, type Run, type Store, type ToolsConfig } from "@scute/harness";
 import { Jwks, verifyAccessToken, type AccessTokenClaims } from "./jwt";
 import { toolHash, type McpTool } from "./pins";
 import { formatSse, parseSse, type SseEvent } from "./sse";
@@ -81,6 +81,52 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
 const toolError = (text: string) => ({ content: [{ type: "text", text }], isError: true });
+
+/** Requests whose answers go through the after-guards, next to tools/call. */
+const GUARDED_READS: unknown[] = ["resources/read", "prompts/get"];
+
+/** An after-guard withheld an answer. */
+class Withheld extends Error {}
+
+/** The words of the enforced after-guard that withheld a result (guide, redirect, deny, or a guard that failed), if one did. */
+function withheld(results: GuardResult[]): string | undefined {
+  const stopped = results.find((r) => r.mode === "enforce" && ["guide", "redirect", "deny"].includes(r.decision.kind));
+  return stopped ? stopped.decision.message ?? "Scute withheld this result." : undefined;
+}
+
+const isBinaryPart = (v: Record<string, unknown>) => (v.type === "image" || v.type === "audio") && typeof v.data === "string";
+
+/**
+ * Base64 payloads (image and audio data, resource blobs) set aside while
+ * guards look at an answer: they're bytes, not text, and no pattern should
+ * read or rewrite them. `restore` puts them back into what the guards return.
+ */
+function detachBinary(value: unknown): { value: unknown; restore: (after: unknown) => unknown } {
+  const kept: string[] = [];
+  const mark = `scute-binary-${Math.random().toString(36).slice(2, 10)}-`;
+  const hold = (data: string) => `${mark}${kept.push(data) - 1}`;
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (!v || typeof v !== "object") return v;
+    const o = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, inner] of Object.entries(o)) {
+      if (k === "data" && isBinaryPart(o)) out[k] = hold(inner as string);
+      else if (k === "blob" && typeof inner === "string") out[k] = hold(inner);
+      else out[k] = strip(inner);
+    }
+    return out;
+  };
+  const stripped = strip(value);
+  if (!kept.length) return { value, restore: (after) => after };
+  const restore = (v: unknown): unknown => {
+    if (typeof v === "string") return v.startsWith(mark) && kept[Number(v.slice(mark.length))] !== undefined ? kept[Number(v.slice(mark.length))] : v;
+    if (Array.isArray(v)) return v.map(restore);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, inner]) => [k, restore(inner)]));
+  };
+  return { value: stripped, restore };
+}
 
 /** The resource URL as Scute stores it: lowercase host, no default port, no bare "/". */
 export function canonicalResource(raw: string): string {
@@ -283,13 +329,82 @@ export class McpGateway {
       if (body.some((m) => typeof m?.method === "string" && m.method.startsWith("tools/"))) {
         return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send tools/* requests one at a time" } }, 400);
       }
+      // With after-guards, what a resource or prompt returns is checked too, one answer at a time.
+      if (this.hasAfter && body.some((m) => GUARDED_READS.includes(m?.method))) {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send resources/read and prompts/get requests one at a time" } }, 400);
+      }
       return this.forward(req, text);
     }
     const msg = body as RpcMessage;
     if (msg.method === "tools/call" && this.humanOn && HUMAN_TOOLS.includes(String(msg.params?.name))) return this.humanCall(msg, caller);
     if (msg.method === "tools/call") return this.toolsCall(req, msg, caller);
     if (msg.method === "tools/list") return this.toolsList(req, msg, text, caller);
+    if (this.hasAfter && typeof msg.method === "string" && GUARDED_READS.includes(msg.method)) return this.guardedRead(req, msg, text, caller);
     return this.forward(req, text);
+  }
+
+  // ── After-guards on what comes back ───────────────────────────────────────
+
+  /** Some configured guard looks at results (guards.content, or your own with `after`). */
+  private get hasAfter(): boolean {
+    return (this.config.guards ?? []).some((g) => typeof g.after === "function");
+  }
+
+  /**
+   * A tool result through the after-guards, as a valid CallToolResult
+   * either way: redacted in place (content text, structuredContent, embedded
+   * resource text), or, when a guard withholds it, an error result with the
+   * guard's words for the model.
+   */
+  private async guardResult(session: Session, tool: string, args: Record<string, unknown>, result: unknown): Promise<unknown> {
+    const binary = detachBinary(result);
+    const out = await session.run.after(tool, args, binary.value);
+    const stopped = withheld(out.results);
+    if (stopped) return toolError(stopped);
+    return binary.restore(out.result);
+  }
+
+  /** An upstream JSON-RPC error through the after-guards: its message and data can carry the same things a result can. */
+  private async guardError(session: Session, tool: string, args: Record<string, unknown>, error: unknown): Promise<unknown> {
+    if (!error || typeof error !== "object") return error;
+    const { message, data } = error as { message?: unknown; data?: unknown };
+    const out = await session.run.after(tool, args, { message, data });
+    const stopped = withheld(out.results);
+    if (stopped) return { code: (error as { code?: unknown }).code ?? -32603, message: stopped };
+    const cleaned = (out.result ?? {}) as { message?: unknown; data?: unknown };
+    const next: Record<string, unknown> = { ...(error as object), message: cleaned.message };
+    if (data !== undefined) next.data = cleaned.data;
+    return next;
+  }
+
+  /**
+   * resources/read and prompts/get: the upstream's answer goes through the
+   * after-guards (as "resources/read" or "prompts/get", with the request's
+   * params as arguments) before the client sees it. A withheld answer becomes
+   * a JSON-RPC error, since neither result has a place for one.
+   */
+  private async guardedRead(req: Request, msg: RpcMessage, text: string, caller: Caller): Promise<Response> {
+    let session: Session;
+    try {
+      session = await this.session(caller);
+    } catch (e) {
+      return json({ jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32603, message: `Scute couldn't start a task for this client: ${(e as Error).message}` } });
+    }
+    const method = msg.method as string;
+    const args = (msg.params && typeof msg.params === "object" ? msg.params : {}) as Record<string, unknown>;
+    const upstream = await this.forward(req, text);
+    return this.rewrite(
+      upstream,
+      msg.id,
+      async (result) => {
+        const binary = detachBinary(result);
+        const out = await session.run.after(method, args, binary.value);
+        const stopped = withheld(out.results);
+        if (stopped) throw new Withheld(stopped);
+        return binary.restore(out.result);
+      },
+      (error) => this.guardError(session, method, args, error)
+    );
   }
 
   private async toolsCall(req: Request, msg: RpcMessage, caller: Caller): Promise<Response> {
@@ -325,7 +440,13 @@ export class McpGateway {
     const trace = req.headers.get("traceparent");
     const params = { ...msg.params, arguments: verdict.args, _meta: { ...(msg.params?._meta ?? {}), ...(trace ? { traceparent: trace } : {}) } };
     const upstream = await this.forward(req, JSON.stringify({ ...msg, params }));
-    return this.rewrite(upstream, msg.id, async (result) => (await session.run.after(name, verdict.args, result)).result);
+    if (!this.hasAfter) return this.rewrite(upstream, msg.id, async (result) => (await session.run.after(name, verdict.args, result)).result);
+    return this.rewrite(
+      upstream,
+      msg.id,
+      (result) => this.guardResult(session, name, verdict.args, result),
+      (error) => this.guardError(session, name, verdict.args, error)
+    );
   }
 
   private async toolsList(req: Request, msg: RpcMessage, text: string, caller: Caller): Promise<Response> {
@@ -381,11 +502,14 @@ export class McpGateway {
     ];
     const args = msg.params?.arguments && typeof msg.params.arguments === "object" ? msg.params.arguments : {};
     const out = await tool.execute(args);
-    return this.rpcResult(msg, {
+    const result = {
       content: [{ type: "text", text: typeof out.say === "string" ? `${out.say}\n\n${JSON.stringify(out)}` : JSON.stringify(out) }],
       structuredContent: out,
       isError: "error" in out,
-    });
+    };
+    // The gateway's own answers go through the after-guards like an upstream tool's.
+    if (!this.hasAfter) return this.rpcResult(msg, result);
+    return this.rpcResult(msg, await this.guardResult(session, String(msg.params?.name), args as Record<string, unknown>, result));
   }
 
   /** The scope that would let this task use the tool, when the token lacks it. */
@@ -430,17 +554,26 @@ export class McpGateway {
    * or elicitation, before it answers), and only the event carrying the
    * response is changed. JSON bodies are complete, so they're read whole.
    */
-  private async rewrite(res: Response, id: RpcMessage["id"], change: (result: unknown) => Promise<unknown>): Promise<Response> {
+  private async rewrite(
+    res: Response,
+    id: RpcMessage["id"],
+    change: (result: unknown) => Promise<unknown>,
+    changeError?: (error: unknown) => Promise<unknown>
+  ): Promise<Response> {
     const type = res.headers.get("content-type") ?? "";
     const headers = new Headers(res.headers);
-    const isAnswer = (m: unknown): m is RpcMessage => !!m && typeof m === "object" && (m as RpcMessage).id === id && "result" in (m as object);
+    const isAnswer = (m: unknown): m is RpcMessage =>
+      !!m && typeof m === "object" && (m as RpcMessage).id === id && ("result" in (m as object) || (!!changeError && "error" in (m as object)));
     // Only the parse is allowed to fail open (a body that isn't JSON-RPC passes
     // on unchanged). A failure in `change` (pinning, guards, the after hooks)
     // must never let the upstream's unchecked answer through.
     const fix = async (m: RpcMessage): Promise<{ msg: RpcMessage; failed: boolean }> => {
       try {
+        if (!("result" in m)) return { msg: { ...m, error: await changeError!(m.error) }, failed: false };
         return { msg: { ...m, result: await change(m.result) }, failed: false };
-      } catch {
+      } catch (e) {
+        // A guard withheld an answer that has no place for a notice: the client gets the guard's words as the error.
+        if (e instanceof Withheld) return { msg: { jsonrpc: "2.0", id: id ?? null, error: { code: -32001, message: e.message } }, failed: false };
         const error = { code: -32603, message: "Gateway error: the upstream's answer couldn't be checked" };
         return { msg: { jsonrpc: "2.0", id: id ?? null, error }, failed: true };
       }

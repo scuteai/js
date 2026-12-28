@@ -45,6 +45,8 @@ export class Harness {
   readonly guards: Guard[];
   readonly store: Store;
   readonly client: ScuteClient;
+  /** @internal the API answered 404 to a findings report (an older API): stop sending them. */
+  findingsUnsupported = false;
   private readonly specs = new Map<string, ToolSpec>();
   private readonly ordered: Guard[];
   private readonly locks = new Map<string, Promise<unknown>>();

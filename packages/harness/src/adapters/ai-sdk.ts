@@ -1,4 +1,6 @@
 import { rank, runs } from "../decisions";
+import type { ContentOptions } from "../guards/content";
+import { OutputScanner, type OutputScannerOptions } from "../guards/stream";
 import type { Run } from "../run";
 import type { Args, GuardResult, Verdict } from "../types";
 
@@ -166,6 +168,110 @@ export function aiSdkToolApproval(run: Run) {
       default:
         return { type: "denied", reason: verdict.message };
     }
+  };
+}
+
+/** The tool name a detection in the model's own output is reported under. */
+export const MODEL_OUTPUT = "model";
+
+export type OutputMiddlewareOptions = OutputScannerOptions & {
+  /** "redact" replaces each finding with its placeholder; "block" withholds the text from the first finding on. Default "redact". */
+  onFinding?: "redact" | "block";
+  /** Scan with these settings instead of the harness's content guard. */
+  content?: ContentOptions;
+};
+
+const OUTPUT_WITHHELD = "[Scute withheld this text: it contained credentials or personal data.]";
+
+type ModelCall = { doGenerate: () => PromiseLike<any>; doStream: () => PromiseLike<any> };
+
+/**
+ * Language model middleware (AI SDK v7, LanguageModelV4Middleware): the
+ * model's text goes through the content detectors before the SDK sees it.
+ * A stream is held back by `lookbehind` characters so a credential split
+ * across chunks is caught; providers run on generated text only, not on
+ * streams. Reasoning and tool calls pass through (tool arguments are the
+ * before-guards' job).
+ */
+export function aiSdkOutputMiddleware(run: Run, options: OutputMiddlewareOptions = {}) {
+  const guard = run.contentGuard(options.content);
+  const block = options.onFinding === "block";
+  const report = (kinds: Record<string, number>) => {
+    if (guard.reports) run.reportFinding({ tool: MODEL_OUTPUT, where: "output", action: block ? "blocked" : "redacted", kinds });
+  };
+  const add = (into: Record<string, number>, kinds: Record<string, number>) => {
+    for (const [k, n] of Object.entries(kinds)) into[k] = (into[k] ?? 0) + n;
+  };
+
+  return {
+    specificationVersion: "v4" as const,
+
+    async wrapGenerate({ doGenerate }: ModelCall): Promise<any> {
+      const result = await doGenerate();
+      if (!Array.isArray(result?.content)) return result;
+      const kinds: Record<string, number> = {};
+      const parts: unknown[] = [];
+      for (const part of result.content as { type?: string; text?: unknown }[]) {
+        if (part?.type !== "text" || typeof part.text !== "string") {
+          parts.push(part);
+          continue;
+        }
+        const scanned = await guard.scan(part.text, "output");
+        add(kinds, scanned.kinds);
+        parts.push(scanned.findings.length ? { ...part, text: block ? OUTPUT_WITHHELD : scanned.value } : part);
+      }
+      if (!Object.keys(kinds).length) return result;
+      report(kinds);
+      return { ...result, content: parts };
+    },
+
+    async wrapStream({ doStream }: ModelCall): Promise<any> {
+      const result = await doStream();
+      const scanners = new Map<string, OutputScanner>();
+      const open = new Set<string>();
+      let blocked = false;
+      type Part = { type?: string; id?: string; delta?: unknown };
+      type Out = { enqueue(part: unknown): void };
+
+      const release = (id: string, text: string, out: Out) => {
+        if (blocked) return;
+        if (block && scanners.get(id)!.found) {
+          blocked = true;
+          out.enqueue({ type: "text-delta", id, delta: OUTPUT_WITHHELD });
+        } else if (text) {
+          out.enqueue({ type: "text-delta", id, delta: text });
+        }
+      };
+      const finish = (id: string, out: Out) => {
+        if (!open.delete(id)) return;
+        release(id, scanners.get(id)!.end(), out);
+      };
+
+      const stream = (result.stream as ReadableStream<Part>).pipeThrough(
+        new TransformStream<Part, unknown>({
+          transform(part, out) {
+            if (part?.type === "text-delta" && typeof part.id === "string" && typeof part.delta === "string") {
+              let scanner = scanners.get(part.id);
+              if (!scanner) scanners.set(part.id, (scanner = new OutputScanner(guard.detectors, options)));
+              open.add(part.id);
+              release(part.id, scanner.push(part.delta), out);
+              return;
+            }
+            if (part?.type === "text-end" && typeof part.id === "string") finish(part.id, out);
+            // Anything still held goes out before the stream says it's finished.
+            if (part?.type === "finish" || part?.type === "error") for (const id of [...open]) finish(id, out);
+            out.enqueue(part);
+          },
+          flush(out) {
+            for (const id of [...open]) finish(id, out);
+            const kinds: Record<string, number> = {};
+            for (const scanner of scanners.values()) add(kinds, scanner.kinds);
+            if (Object.keys(kinds).length) report(kinds);
+          },
+        })
+      );
+      return { ...result, stream };
+    },
   };
 }
 

@@ -70,6 +70,19 @@ export type Approval = {
   say: string;
 };
 
+/** One content detection as Scute receives it: where it was, what was done, and how many of each kind. */
+export type FindingReport = {
+  /** The tool's name; "model" for the model's own output. */
+  tool: string;
+  where: "args" | "result" | "output";
+  action: "blocked" | "redacted" | "flagged";
+  /** "ssn": 2, "secret:aws_access_key": 1 */
+  kinds: Record<string, number>;
+  task: string | null;
+  /** ISO 8601 */
+  at: string;
+};
+
 export type AgentSession = { id: string; task_id: string; verified: boolean; verified_at?: string; channel?: string };
 
 type ClientConfig = { appId: string; secret?: string; baseUrl: string; fetch: typeof fetch };
@@ -164,6 +177,11 @@ export class ScuteClient {
   /** The agent's tools as { name, hash }; Scute flags one whose definition changes. */
   reportTools(token: string, tools: { name: string; hash: string }[]) {
     return this.call<{ known: number; new: string[]; changed: string[] }>("POST", `${this.auth}/agent/tools`, { tools }, token);
+  }
+
+  /** What the content guard detected, as counts per kind. Never the matched text. */
+  reportFindings(token: string, findings: FindingReport[]) {
+    return this.call<{ ok?: boolean } | null>("POST", `${this.auth}/agent/findings`, { findings }, token);
   }
 
   /** The agent called a decoy tool: Scute pauses it. */
